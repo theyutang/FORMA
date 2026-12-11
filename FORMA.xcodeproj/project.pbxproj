@@ -1,0 +1,470 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		F0000101 /* FormaApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0000201 /* FormaApp.swift */; };
+		F0000102 /* AppIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = F0000202 /* AppIcon.icns */; };
+		F0000103 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0000203 /* main.swift */; };
+		F0000104 /* com.forma.thermal-helper in Embed Privileged Thermal Helper */ = {isa = PBXBuildFile; fileRef = F0000302 /* com.forma.thermal-helper */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+		F0000105 /* com.forma.thermal-helper.plist in Embed LaunchDaemon Plist */ = {isa = PBXBuildFile; fileRef = F0000204 /* com.forma.thermal-helper.plist */; };
+		F0000110 /* FormaCore in Frameworks */ = {isa = PBXBuildFile; productRef = F0000701 /* FormaCore */; };
+		F0000111 /* FormaUI in Frameworks */ = {isa = PBXBuildFile; productRef = F0000702 /* FormaUI */; };
+		F0000112 /* FormaDisplay in Frameworks */ = {isa = PBXBuildFile; productRef = F0000703 /* FormaDisplay */; };
+		F0000113 /* FormaThermal in Frameworks */ = {isa = PBXBuildFile; productRef = F0000704 /* FormaThermal */; };
+		F0000114 /* FormaAudio in Frameworks */ = {isa = PBXBuildFile; productRef = F0000705 /* FormaAudio */; };
+		F0000115 /* FormaSystem in Frameworks */ = {isa = PBXBuildFile; productRef = F0000706 /* FormaSystem */; };
+		F0000116 /* FormaAutomation in Frameworks */ = {isa = PBXBuildFile; productRef = F0000707 /* FormaAutomation */; };
+		F0000120 /* FormaThermalHelperCore in Frameworks */ = {isa = PBXBuildFile; productRef = F0000708 /* FormaThermalHelperCore */; };
+		F0000121 /* FormaThermal in Frameworks */ = {isa = PBXBuildFile; productRef = F0000709 /* FormaThermal */; };
+		F0000122 /* FormaCore in Frameworks */ = {isa = PBXBuildFile; productRef = F0000710 /* FormaCore */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		F0000401 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F0000900 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F0000502;
+			remoteInfo = FormaThermalHelper;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		F0000610 /* Embed Privileged Thermal Helper */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = Contents/Library/LaunchServices;
+			dstSubfolderSpec = 1;
+			files = (
+				F0000104 /* com.forma.thermal-helper in Embed Privileged Thermal Helper */,
+			);
+			name = "Embed Privileged Thermal Helper";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F0000611 /* Embed LaunchDaemon Plist */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = Contents/Library/LaunchDaemons;
+			dstSubfolderSpec = 1;
+			files = (
+				F0000105 /* com.forma.thermal-helper.plist in Embed LaunchDaemon Plist */,
+			);
+			name = "Embed LaunchDaemon Plist";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		F0000201 /* FormaApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/FormaApp/FormaApp.swift; sourceTree = "<group>"; };
+		F0000202 /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = Resources/AppIcon.icns; sourceTree = "<group>"; };
+		F0000203 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Helper/FormaThermalHelper/Entry/main.swift; sourceTree = "<group>"; };
+		F0000204 /* com.forma.thermal-helper.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Helper/FormaThermalHelper/LaunchDaemons/com.forma.thermal-helper.plist"; sourceTree = "<group>"; };
+		F0000205 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Helper/FormaThermalHelper/Info.plist; sourceTree = "<group>"; };
+		F0000206 /* FORMA-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "FORMA.xcodeproj/FORMA-Info.plist"; sourceTree = "<group>"; };
+		F0000301 /* FORMA.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = FORMA.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F0000302 /* com.forma.thermal-helper */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "com.forma.thermal-helper"; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		F0000602 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F0000110 /* FormaCore in Frameworks */,
+				F0000111 /* FormaUI in Frameworks */,
+				F0000112 /* FormaDisplay in Frameworks */,
+				F0000113 /* FormaThermal in Frameworks */,
+				F0000114 /* FormaAudio in Frameworks */,
+				F0000115 /* FormaSystem in Frameworks */,
+				F0000116 /* FormaAutomation in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F0000622 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F0000120 /* FormaThermalHelperCore in Frameworks */,
+				F0000121 /* FormaThermal in Frameworks */,
+				F0000122 /* FormaCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		F0000800 /* Root */ = {
+			isa = PBXGroup;
+			children = (
+				F0000801 /* HostApp */,
+				F0000802 /* PrivilegedHelper */,
+				F0000803 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		F0000801 /* HostApp */ = {
+			isa = PBXGroup;
+			children = (
+				F0000201 /* FormaApp.swift */,
+				F0000202 /* AppIcon.icns */,
+				F0000206 /* FORMA-Info.plist */,
+			);
+			name = HostApp;
+			sourceTree = "<group>";
+		};
+		F0000802 /* PrivilegedHelper */ = {
+			isa = PBXGroup;
+			children = (
+				F0000203 /* main.swift */,
+				F0000205 /* Info.plist */,
+				F0000204 /* com.forma.thermal-helper.plist */,
+			);
+			name = PrivilegedHelper;
+			sourceTree = "<group>";
+		};
+		F0000803 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				F0000301 /* FORMA.app */,
+				F0000302 /* com.forma.thermal-helper */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		F0000501 /* FORMA */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F0000911 /* Build configuration list for PBXNativeTarget "FORMA" */;
+			buildPhases = (
+				F0000601 /* Sources */,
+				F0000602 /* Frameworks */,
+				F0000603 /* Resources */,
+				F0000610 /* Embed Privileged Thermal Helper */,
+				F0000611 /* Embed LaunchDaemon Plist */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				F0000402 /* PBXTargetDependency */,
+			);
+			name = FORMA;
+			packageProductDependencies = (
+				F0000701 /* FormaCore */,
+				F0000702 /* FormaUI */,
+				F0000703 /* FormaDisplay */,
+				F0000704 /* FormaThermal */,
+				F0000705 /* FormaAudio */,
+				F0000706 /* FormaSystem */,
+				F0000707 /* FormaAutomation */,
+			);
+			productName = FORMA;
+			productReference = F0000301 /* FORMA.app */;
+			productType = "com.apple.product-type.application";
+		};
+		F0000502 /* FormaThermalHelper */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F0000912 /* Build configuration list for PBXNativeTarget "FormaThermalHelper" */;
+			buildPhases = (
+				F0000621 /* Sources */,
+				F0000622 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = FormaThermalHelper;
+			packageProductDependencies = (
+				F0000708 /* FormaThermalHelperCore */,
+				F0000709 /* FormaThermal */,
+				F0000710 /* FormaCore */,
+			);
+			productName = "com.forma.thermal-helper";
+			productReference = F0000302 /* com.forma.thermal-helper */;
+			productType = "com.apple.product-type.tool";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		F0000900 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = F0000910 /* Build configuration list for PBXProject "FORMA" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = zh_CN;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				zh_CN,
+				en,
+			);
+			mainGroup = F0000800 /* Root */;
+			packageReferences = (
+				F0000700 /* XCLocalSwiftPackageReference "." */,
+			);
+			productRefGroup = F0000803 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				F0000501 /* FORMA */,
+				F0000502 /* FormaThermalHelper */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		F0000603 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F0000102 /* AppIcon.icns in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		F0000601 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F0000101 /* FormaApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F0000621 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F0000103 /* main.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		F0000402 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F0000502 /* FormaThermalHelper */;
+			targetProxy = F0000401 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		F0000920 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		F0000921 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		F0000930 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "FORMA Dev";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = "FORMA.xcodeproj/FORMA-Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.forma.app;
+				PRODUCT_NAME = FORMA;
+				PROVISIONING_PROFILE_SPECIFIER = "";
+			};
+			name = Debug;
+		};
+		F0000931 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "FORMA Dev";
+				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = "FORMA.xcodeproj/FORMA-Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.forma.app;
+				PRODUCT_NAME = FORMA;
+				PROVISIONING_PROFILE_SPECIFIER = "";
+			};
+			name = Release;
+		};
+		F0000940 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "FORMA Dev";
+				CODE_SIGN_STYLE = Manual;
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = Helper/FormaThermalHelper/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.forma.thermal-helper";
+				PRODUCT_NAME = "com.forma.thermal-helper";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+			};
+			name = Debug;
+		};
+		F0000941 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "FORMA Dev";
+				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
+				CODE_SIGN_STYLE = Manual;
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = Helper/FormaThermalHelper/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.forma.thermal-helper";
+				PRODUCT_NAME = "com.forma.thermal-helper";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		F0000910 /* Build configuration list for PBXProject "FORMA" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F0000920 /* Debug */,
+				F0000921 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F0000911 /* Build configuration list for PBXNativeTarget "FORMA" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F0000930 /* Debug */,
+				F0000931 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F0000912 /* Build configuration list for PBXNativeTarget "FormaThermalHelper" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F0000940 /* Debug */,
+				F0000941 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		F0000700 /* XCLocalSwiftPackageReference "." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = .;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		F0000701 /* FormaCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F0000700 /* XCLocalSwiftPackageReference "." */;
+			productName = FormaCore;
+		};
+		F0000702 /* FormaUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F0000700 /* XCLocalSwiftPackageReference "." */;
+			productName = FormaUI;
+		};
+		F0000703 /* FormaDisplay */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F0000700 /* XCLocalSwiftPackageReference "." */;
+			productName = FormaDisplay;
+		};
+		F0000704 /* FormaThermal */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F0000700 /* XCLocalSwiftPackageReference "." */;
+			productName = FormaThermal;
+		};
+		F0000705 /* FormaAudio */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F0000700 /* XCLocalSwiftPackageReference "." */;
+			productName = FormaAudio;
+		};
+		F0000706 /* FormaSystem */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F0000700 /* XCLocalSwiftPackageReference "." */;
+			productName = FormaSystem;
+		};
+		F0000707 /* FormaAutomation */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F0000700 /* XCLocalSwiftPackageReference "." */;
+			productName = FormaAutomation;
+		};
+		F0000708 /* FormaThermalHelperCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F0000700 /* XCLocalSwiftPackageReference "." */;
+			productName = FormaThermalHelperCore;
+		};
+		F0000709 /* FormaThermal */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F0000700 /* XCLocalSwiftPackageReference "." */;
+			productName = FormaThermal;
+		};
+		F0000710 /* FormaCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F0000700 /* XCLocalSwiftPackageReference "." */;
+			productName = FormaCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = F0000900 /* Project object */;
+}
