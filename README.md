@@ -18,6 +18,28 @@
 
 ---
 
+## 界面预览
+
+> 以下截图均采用脱敏演示数据渲染自真实 SwiftUI 视图组件。
+
+<table>
+  <tr>
+    <td width="34%" valign="top" align="center">
+      <strong>菜单栏控制中心</strong><br/><br/>
+      <img src="./docs/images/popover-control-center.png" alt="FORMA 菜单栏控制中心" width="280"/>
+    </td>
+    <td width="66%" valign="top" align="center">
+      <strong>主控制台 · 菜单栏多指标 & 外观定制</strong><br/><br/>
+      <img src="./docs/images/console-menubar-metrics.png" alt="FORMA 菜单栏多指标与外观定制" width="560"/>
+      <br/><br/>
+      <strong>主控制台 · AppleSMC 温控与特权风扇控制</strong><br/><br/>
+      <img src="./docs/images/console-thermal-curve.png" alt="FORMA 温控与风扇控制" width="560"/>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## 核心特性
 
 ### 显示器硬件控制（`FormaDisplay`）
