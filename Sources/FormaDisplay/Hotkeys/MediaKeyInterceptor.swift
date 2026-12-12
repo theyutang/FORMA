@@ -384,6 +384,7 @@ public final class MediaKeyInterceptor {
     private var cachedAXGranted = false
     private var cachedListenGranted = false
     private var delayedRevocationCheckTask: Task<Void, Never>?
+    private var tapRecoveryRetryTask: Task<Void, Never>?
 
     private var capturedCount = 0
     private var lastCapturedKeyText: String?
@@ -507,6 +508,17 @@ public final class MediaKeyInterceptor {
         }
 
         if canRunTap {
+            let shouldCheckLiveTap = allowLiveSystemTapCreation && NSApp != nil
+            let needsRecreateDisabledTap = handlesBox.withLock { state -> Bool in
+                guard shouldCheckLiveTap, let existingTap = state.eventTap else {
+                    return false
+                }
+                return !CGEvent.tapIsEnabled(tap: existingTap)
+            }
+            if needsRecreateDisabledTap {
+                FormaLogger.display.warning("Existing CGEventTap found disabled during configuration sync; recreating cleanly")
+                Self.tearDownTapOnly(from: handlesBox, runtimeStateLock: runtimeStateLock)
+            }
             installSessionTapIfNeeded()
         } else {
             Self.tearDownTapOnly(from: handlesBox, runtimeStateLock: runtimeStateLock)
@@ -521,7 +533,14 @@ public final class MediaKeyInterceptor {
     public func verifyLiveTrustAndReconcile() {
         let liveAX = isAccessibilityTrusted()
         let liveListen = isInputMonitoringTrusted()
-        let hadTap = handlesBox.withLock { $0.eventTap != nil }
+        let shouldCheckLiveTap = allowLiveSystemTapCreation && NSApp != nil
+        let (hadTap, isTapEnabled) = handlesBox.withLock { state -> (Bool, Bool) in
+            guard let existingTap = state.eventTap else {
+                return (false, false)
+            }
+            let enabled = !shouldCheckLiveTap || CGEvent.tapIsEnabled(tap: existingTap)
+            return (true, enabled)
+        }
         let wantsAnyKey = configuration.interceptBrightnessKeys || configuration.interceptVolumeKeys
         let canRunTap = Self.shouldPermitEventTap(
             accessibilityGranted: liveAX,
@@ -538,6 +557,8 @@ public final class MediaKeyInterceptor {
         }
 
         if !canRunTap {
+            tapRecoveryRetryTask?.cancel()
+            tapRecoveryRetryTask = nil
             if hadTap {
                 FormaLogger.display.warning(
                     "Accessibility trust revoked (ax=\(liveAX)); immediately destroying CGEventTap for WindowServer safety"
@@ -550,8 +571,16 @@ public final class MediaKeyInterceptor {
             return
         }
 
-        if !hadTap {
+        if !hadTap || !isTapEnabled {
+            if hadTap && !isTapEnabled {
+                FormaLogger.display.warning("Session CGEventTap was disabled externally; recreating cleanly")
+                Self.tearDownTapOnly(from: handlesBox, runtimeStateLock: runtimeStateLock)
+            }
             installSessionTapIfNeeded()
+            if handlesBox.withLock({ $0.eventTap != nil }) {
+                tapRecoveryRetryTask?.cancel()
+                tapRecoveryRetryTask = nil
+            }
             emitCurrentStatus()
         } else if trustChanged {
             emitCurrentStatus()
@@ -561,6 +590,8 @@ public final class MediaKeyInterceptor {
     public func stop() {
         delayedRevocationCheckTask?.cancel()
         delayedRevocationCheckTask = nil
+        tapRecoveryRetryTask?.cancel()
+        tapRecoveryRetryTask = nil
         moduleEnabled = false
         Self.teardownAllHandles(
             from: handlesBox,
@@ -624,6 +655,8 @@ public final class MediaKeyInterceptor {
     private func removeRevocationWatchdogs() {
         delayedRevocationCheckTask?.cancel()
         delayedRevocationCheckTask = nil
+        tapRecoveryRetryTask?.cancel()
+        tapRecoveryRetryTask = nil
         Self.removeWatchdogObservers(
             from: handlesBox,
             accessibilityCenter: accessibilityNotificationCenter,
@@ -646,6 +679,20 @@ public final class MediaKeyInterceptor {
         // Tear down first so an unverified tap can never linger, then re-install ONLY if live dual trust still holds
         Self.tearDownTapOnly(from: handlesBox, runtimeStateLock: runtimeStateLock)
         verifyLiveTrustAndReconcile()
+        let needsRetry = allowLiveSystemTapCreation
+            && NSApp != nil
+            && handlesBox.withLock { $0.eventTap == nil }
+            && moduleEnabled
+            && (configuration.interceptBrightnessKeys || configuration.interceptVolumeKeys)
+            && isAccessibilityTrusted()
+        if needsRetry {
+            tapRecoveryRetryTask?.cancel()
+            tapRecoveryRetryTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled else { return }
+                self?.verifyLiveTrustAndReconcile()
+            }
+        }
     }
 
     // MARK: - Session-Level Background CGEventTap Lifecycle (Never .cghidEventTap, Never Main Thread)

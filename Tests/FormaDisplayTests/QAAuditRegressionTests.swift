@@ -1,4 +1,5 @@
 import AppKit
+import CoreAudio
 import FormaCore
 @testable import FormaDisplay
 import Foundation
@@ -385,5 +386,121 @@ struct QAAuditRegressionTests {
         #expect(interceptor.hasVerifiedDualTrustForTesting == false)
 
         interceptor.stop()
+    }
+
+    @Test("FormaDisplayModule updates cached audio output via FormaEventBus and self-heals hotkey routing end-to-end")
+    func eventBusAndLiveIDSelfHealRouteMonitorVolumeKeysAfterBTToHDMISwitch() async throws {
+        let suiteNamePhase1 = "forma.qa.audio-switch.p1.\(UUID().uuidString)"
+        let suiteNamePhase2 = "forma.qa.audio-switch.p2.\(UUID().uuidString)"
+        let defaultsPhase1 = try #require(UserDefaults(suiteName: suiteNamePhase1))
+        let defaultsPhase2 = try #require(UserDefaults(suiteName: suiteNamePhase2))
+        defer {
+            UserDefaults.standard.removePersistentDomain(forName: suiteNamePhase1)
+            UserDefaults.standard.removePersistentDomain(forName: suiteNamePhase2)
+        }
+
+        let display = DisplayCapability(
+            id: 2,
+            name: "External 4K Display",
+            isBuiltIn: false,
+            isMain: true,
+            pixelWidth: 3840,
+            pixelHeight: 2160,
+            logicalWidth: 1920,
+            logicalHeight: 1080,
+            refreshRateHz: 120,
+            controlMode: .hardwareDDC
+        )
+
+        let btSpeaker = AudioOutputDeviceDescriptor(
+            deviceID: 10,
+            name: "Studio BT Speaker",
+            transportType: kAudioDeviceTransportTypeBluetooth
+        )
+        let hdmiDisplayAudio = AudioOutputDeviceDescriptor(
+            deviceID: 20,
+            name: "External 4K Display",
+            transportType: kAudioDeviceTransportTypeHDMI
+        )
+        let secondHDMIAudio = AudioOutputDeviceDescriptor(
+            deviceID: 30,
+            name: "Monitor Audio Sink",
+            transportType: kAudioDeviceTransportTypeHDMI
+        )
+
+        // Phase 1: Prove FormaEventBus `.defaultAudioOutputChanged` updates cache even with readDeviceID disabled (nil)
+        let eventAudioLock = OSAllocatedUnfairLock(initialState: btSpeaker)
+        let eventBus = FormaEventBus()
+        let transport = AuditMockDDCTransport(matchedDisplayIDs: [2], volumeCurrentRaw: 25)
+        let moduleWithoutLiveID = FormaDisplayModule(
+            eventBus: eventBus,
+            transport: transport,
+            coalesceInterval: .milliseconds(5),
+            userDefaults: defaultsPhase1,
+            sleepWakeCenter: NotificationCenter(),
+            wakeRecoveryDelay: .milliseconds(25),
+            enumerateOnlineDisplays: { [display] },
+            isAccessibilityTrusted: { false },
+            isInputMonitoringTrusted: { false },
+            readDefaultAudioOutput: { eventAudioLock.withLock { $0 } },
+            readDefaultAudioOutputID: nil
+        )
+
+        try await moduleWithoutLiveID.start()
+        #expect(await moduleWithoutLiveID.cachedAudioOutputForTesting() == btSpeaker)
+        #expect(await moduleWithoutLiveID.resolvedHotkeyVolumeTargetDisplayIDForTesting() == nil)
+
+        // Simulate audio switch to HDMI and publish eventBus notification (without closing popover / setSamplingMode)
+        eventAudioLock.withLock { $0 = hdmiDisplayAudio }
+        await eventBus.publish(.defaultAudioOutputChanged(deviceUID: "mock-external-hdmi-uid"))
+
+        for _ in 0 ..< 60 {
+            if await moduleWithoutLiveID.cachedAudioOutputForTesting() == hdmiDisplayAudio {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await moduleWithoutLiveID.cachedAudioOutputForTesting() == hdmiDisplayAudio)
+        #expect(await moduleWithoutLiveID.resolvedHotkeyVolumeTargetDisplayIDForTesting() == 2)
+        await moduleWithoutLiveID.stop()
+
+        // Phase 2: Prove live AudioDeviceID fast check self-heals even if no eventBus/HAL notification ever fired,
+        // and executes DDC volume write via handleMediaKeyCommandForTesting.
+        let selfHealLock = OSAllocatedUnfairLock(initialState: btSpeaker)
+        let selfHealTransport = AuditMockDDCTransport(matchedDisplayIDs: [2], volumeCurrentRaw: 25)
+        let moduleWithLiveID = FormaDisplayModule(
+            eventBus: FormaEventBus(),
+            transport: selfHealTransport,
+            coalesceInterval: .milliseconds(5),
+            userDefaults: defaultsPhase2,
+            sleepWakeCenter: NotificationCenter(),
+            wakeRecoveryDelay: .milliseconds(25),
+            enumerateOnlineDisplays: { [display] },
+            isAccessibilityTrusted: { false },
+            isInputMonitoringTrusted: { false },
+            readDefaultAudioOutput: { selfHealLock.withLock { $0 } },
+            readDefaultAudioOutputID: { selfHealLock.withLock { $0.deviceID } }
+        )
+
+        try await moduleWithLiveID.start()
+        #expect(await moduleWithLiveID.resolvedHotkeyVolumeTargetDisplayIDForTesting() == nil)
+
+        // Switch BT -> HDMI with unmatched generic HDMI name and ZERO notifications; live ID mismatch self-heals cleanly
+        selfHealLock.withLock { $0 = secondHDMIAudio }
+        let targetDisplayID = await moduleWithLiveID.resolvedHotkeyVolumeTargetDisplayIDForTesting()
+        #expect(targetDisplayID == 2)
+
+        await moduleWithLiveID.handleMediaKeyCommandForTesting(.volumeUp(fineStep: false), preferredDisplayID: targetDisplayID)
+        for _ in 0 ..< 40 {
+            let writes = await selfHealTransport.writes
+            if writes.contains(AuditMockDDCTransport.WriteEvent(displayID: 2, code: .speakerVolume, raw: 30)) {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+
+        let writes = await selfHealTransport.writes
+        #expect(writes.contains(AuditMockDDCTransport.WriteEvent(displayID: 2, code: .speakerVolume, raw: 30)))
+        await moduleWithLiveID.stop()
     }
 }

@@ -1716,6 +1716,7 @@ public final class FormaAppState {
             do {
                 try await audioController.setDefaultDevice(uid: uid, direction: .output)
                 guard let self else { return }
+                await self.displayController?.refreshPermissionsAndHooks()
                 let fresh = await audioController.currentSnapshot()
                 self.audioSnapshot = fresh
                 self.modules = await self.loadModuleDescriptors()

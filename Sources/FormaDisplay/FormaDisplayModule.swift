@@ -122,7 +122,8 @@ public actor FormaDisplayModule: FormaModule, DisplayControlling {
     private let enumerateOnlineDisplays: @Sendable () async -> [DisplayCapability]
     private let isAccessibilityTrusted: @Sendable () -> Bool
     private let isInputMonitoringTrusted: @Sendable () -> Bool
-    private let readDefaultAudioOutput: @Sendable () -> AudioOutputDeviceDescriptor?
+    private let readDefaultAudioOutput: (@Sendable () -> AudioOutputDeviceDescriptor?)?
+    private let readDefaultAudioOutputID: (@Sendable () -> UInt32?)?
     private let writeCoalescer: DDCWriteCoalescer
 
     private var moduleEnabled = false
@@ -137,6 +138,8 @@ public actor FormaDisplayModule: FormaModule, DisplayControlling {
     private var volumeRecheckTask: Task<Void, Never>?
     private var volumeRecheckAttempts = 0
     private var controllerInitTask: Task<Void, Never>?
+    private var eventBusTask: Task<Void, Never>?
+    private var syncHooksGeneration: UInt64 = 0
 
     private var stateSubscribers: [UUID: AsyncStream<DisplayControlSnapshot>.Continuation] = [:]
     private var hotkeyStatusSubscribers: [UUID: AsyncStream<DisplayHotkeyStatus>.Continuation] = [:]
@@ -165,9 +168,8 @@ public actor FormaDisplayModule: FormaModule, DisplayControlling {
         isInputMonitoringTrusted: @escaping @Sendable () -> Bool = {
             CGPreflightListenEventAccess()
         },
-        readDefaultAudioOutput: @escaping @Sendable () -> AudioOutputDeviceDescriptor? = {
-            DefaultAudioOutputMatcher.readLiveDefaultOutputDevice()
-        }
+        readDefaultAudioOutput: (@Sendable () -> AudioOutputDeviceDescriptor?)? = nil,
+        readDefaultAudioOutputID: (@Sendable () -> UInt32?)? = nil
     ) {
         self.eventBus = eventBus
         self.transport = transport
@@ -180,6 +182,7 @@ public actor FormaDisplayModule: FormaModule, DisplayControlling {
         self.isAccessibilityTrusted = isAccessibilityTrusted
         self.isInputMonitoringTrusted = isInputMonitoringTrusted
         self.readDefaultAudioOutput = readDefaultAudioOutput
+        self.readDefaultAudioOutputID = readDefaultAudioOutputID
         self.hotkeyConfig = Self.loadSavedHotkeyConfiguration(from: userDefaults)
 
         self.writeCoalescer = DDCWriteCoalescer(minInterval: coalesceInterval) { displayID, code, rawValue in
@@ -226,6 +229,7 @@ public actor FormaDisplayModule: FormaModule, DisplayControlling {
     public func start() async throws {
         moduleEnabled = true
         await ensureMainActorControllers()
+        await startEventBusSubscriptionIfNeeded()
         _ = await refreshDisplays(forceProbe: true)
         await syncMainActorHooks()
         FormaLogger.display.info("FormaDisplayModule started (state=\(self.currentRuntimeState.rawValue, privacy: .public))")
@@ -234,6 +238,9 @@ public actor FormaDisplayModule: FormaModule, DisplayControlling {
     public func stop() async {
         moduleEnabled = false
         currentSamplingMode = .idle
+        syncHooksGeneration &+= 1
+        eventBusTask?.cancel()
+        eventBusTask = nil
         activeForceProbeTask?.cancel()
         activeForceProbeTask = nil
         volumeRecheckTask?.cancel()
@@ -259,6 +266,49 @@ public actor FormaDisplayModule: FormaModule, DisplayControlling {
 
         await updateRuntimeState(.stopped)
         FormaLogger.display.info("FormaDisplayModule stopped and all overlays/hooks cleaned up")
+    }
+
+    private func startEventBusSubscriptionIfNeeded() async {
+        guard eventBusTask == nil else { return }
+        let stream = await eventBus.subscribe()
+        guard moduleEnabled, eventBusTask == nil else { return }
+        eventBusTask = Task { [weak self] in
+            for await event in stream {
+                if Task.isCancelled { break }
+                await self?.handleEventBusEvent(event)
+            }
+        }
+    }
+
+    private func handleEventBusEvent(_ event: FormaEvent) async {
+        guard moduleEnabled else { return }
+        switch event {
+        case .defaultAudioOutputChanged, .moduleStateChanged(.audio, .running):
+            await ensureMainActorControllers()
+            guard moduleEnabled else { return }
+            if let audioObs = audioOutputObserver {
+                await MainActor.run {
+                    audioObs.refreshCacheNow()
+                }
+            }
+            await syncMainActorHooks()
+        default:
+            break
+        }
+    }
+
+    internal func cachedAudioOutputForTesting() async -> AudioOutputDeviceDescriptor? {
+        audioOutputObserver?.latestCachedOutputDevice()
+    }
+
+    internal func resolvedHotkeyVolumeTargetDisplayIDForTesting() async -> UInt32? {
+        guard let audioObs = audioOutputObserver, let cache = topologyCache else {
+            return nil
+        }
+        return DefaultAudioOutputMatcher.matchedExternalDisplayID(
+            defaultOutput: audioObs.resolveLatestOutputDevice(),
+            volumeCapableDisplays: cache.currentVolumeCandidates()
+        )
     }
 
     public func setSamplingMode(_ mode: SamplingMode) async {
@@ -1662,6 +1712,7 @@ public actor FormaDisplayModule: FormaModule, DisplayControlling {
         let axCheck = isAccessibilityTrusted
         let listenCheck = isInputMonitoringTrusted
         let audioOutputReader = readDefaultAudioOutput
+        let audioOutputIDReader = readDefaultAudioOutputID
         let wakeCenter = sleepWakeCenter
         let wakeDelay = wakeRecoveryDelay
 
@@ -1677,7 +1728,10 @@ public actor FormaDisplayModule: FormaModule, DisplayControlling {
             let dimmer = SoftwareDimmingController()
             let osd = DisplayOSDWindowController()
             let cache = InterceptorTopologyCache()
-            let audioObs = DefaultAudioOutputObserver(readDevice: audioOutputReader)
+            let audioObs = DefaultAudioOutputObserver(
+                readDevice: audioOutputReader,
+                readDeviceID: audioOutputIDReader
+            )
 
             let hotplug = DisplayHotplugMonitor { [weak self] in
                 guard let self else { return }
@@ -1704,9 +1758,9 @@ public actor FormaDisplayModule: FormaModule, DisplayControlling {
                     cache.hasExternalDisplay()
                 },
                 resolveVolumeTargetDisplayID: {
-                    // Pure O(1) lock-protected memory lookup — zero CoreAudio IPC & zero MainActor hop inside EventTap!
+                    // Self-healing lock-protected lookup: fast ~13µs default AudioDeviceID check auto-refreshes cache if HAL listener drifted.
                     DefaultAudioOutputMatcher.matchedExternalDisplayID(
-                        defaultOutput: audioObs.latestCachedOutputDevice(),
+                        defaultOutput: audioObs.resolveLatestOutputDevice(),
                         volumeCapableDisplays: cache.currentVolumeCandidates()
                     )
                 },
@@ -1776,6 +1830,8 @@ public actor FormaDisplayModule: FormaModule, DisplayControlling {
             effectiveConfig.interceptVolumeKeys = false
         }
         let enabled = moduleEnabled
+        syncHooksGeneration &+= 1
+        let expectedGeneration = syncHooksGeneration
 
         let currentStatus = await MainActor.run { () -> DisplayHotkeyStatus in
             cache.update(externalDisplayIDs: externalIDs, volumeCandidates: volumeCandidates)
@@ -1793,6 +1849,7 @@ public actor FormaDisplayModule: FormaModule, DisplayControlling {
             return interceptor.currentStatus()
         }
 
+        guard expectedGeneration == syncHooksGeneration else { return }
         publishHotkeyStatus(currentStatus)
     }
 

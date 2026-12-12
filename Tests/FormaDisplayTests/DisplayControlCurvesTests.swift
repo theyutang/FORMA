@@ -2,6 +2,7 @@ import CoreAudio
 import FormaCore
 import FormaDisplay
 import Foundation
+import os
 import Testing
 
 @Suite("Brightness, Smart Audio Routing & 5% Step Calculator")
@@ -157,5 +158,143 @@ struct DisplayControlCurvesTests {
         #expect(HardwareVolumeMapping.rawValue(fromNormalized: 0.01, max: 100) == 1)
         #expect(HardwareVolumeMapping.rawValue(fromNormalized: 0.56, max: 100) == 56)
         #expect(HardwareVolumeMapping.rawValue(fromNormalized: 1.0, max: 100) == 100)
+    }
+
+    @Test("Matched external display falls back to sole volume-capable monitor on HDMI/DP and ignores non-display sinks")
+    func matchedExternalDisplaySingleMonitorFallbackAndSafety() {
+        let singleDisplay = [DisplayAudioCandidate(displayID: 42, name: "Studio Reference 4K")]
+        let dualDisplays = [
+            DisplayAudioCandidate(displayID: 42, name: "Alpha 4K"),
+            DisplayAudioCandidate(displayID: 99, name: "Beta 4K")
+        ]
+
+        // Single volume-capable external display + unmatched HDMI sink name -> safe single-monitor fallback
+        let hdmiFallbackOutput = AudioOutputDeviceDescriptor(
+            deviceID: 11,
+            name: "Monitor Audio Sink",
+            transportType: kAudioDeviceTransportTypeHDMI
+        )
+        #expect(
+            DefaultAudioOutputMatcher.matchedExternalDisplayID(
+                defaultOutput: hdmiFallbackOutput,
+                volumeCapableDisplays: singleDisplay
+            ) == 42
+        )
+
+        // Two volume-capable displays + ambiguous HDMI sink name -> refuse to guess
+        #expect(
+            DefaultAudioOutputMatcher.matchedExternalDisplayID(
+                defaultOutput: hdmiFallbackOutput,
+                volumeCapableDisplays: dualDisplays
+            ) == nil
+        )
+
+        // DisplayPort exact/normalized match among two displays routes to the matching monitor
+        let dpMatchedOutput = AudioOutputDeviceDescriptor(
+            deviceID: 12,
+            name: "beta 4k",
+            transportType: kAudioDeviceTransportTypeDisplayPort
+        )
+        #expect(
+            DefaultAudioOutputMatcher.matchedExternalDisplayID(
+                defaultOutput: dpMatchedOutput,
+                volumeCapableDisplays: dualDisplays
+            ) == 99
+        )
+
+        // Bluetooth / Built-in outputs never route keys to external monitor even with one external display
+        let btOutput = AudioOutputDeviceDescriptor(
+            deviceID: 13,
+            name: "Studio BT Speaker",
+            transportType: kAudioDeviceTransportTypeBluetooth
+        )
+        let builtInOutput = AudioOutputDeviceDescriptor(
+            deviceID: 14,
+            name: "Built-in Speaker",
+            transportType: kAudioDeviceTransportTypeBuiltIn
+        )
+        #expect(
+            DefaultAudioOutputMatcher.matchedExternalDisplayID(
+                defaultOutput: btOutput,
+                volumeCapableDisplays: singleDisplay
+            ) == nil
+        )
+        #expect(
+            DefaultAudioOutputMatcher.matchedExternalDisplayID(
+                defaultOutput: builtInOutput,
+                volumeCapableDisplays: singleDisplay
+            ) == nil
+        )
+        #expect(
+            DefaultAudioOutputMatcher.matchedExternalDisplayID(
+                defaultOutput: nil,
+                volumeCapableDisplays: singleDisplay
+            ) == nil
+        )
+    }
+
+    @MainActor
+    @Test("DefaultAudioOutputObserver fast-path hits cache and self-heals on live AudioDeviceID drift")
+    func audioOutputObserverSelfHealsOnDeviceSwitch() async {
+        struct MockAudioState: Sendable {
+            var active: AudioOutputDeviceDescriptor?
+            var readDeviceCalls = 0
+            var readIDCalls = 0
+        }
+
+        let initialBT = AudioOutputDeviceDescriptor(
+            deviceID: 100,
+            name: "Studio BT Speaker",
+            transportType: kAudioDeviceTransportTypeBluetooth
+        )
+        let switchedHDMI = AudioOutputDeviceDescriptor(
+            deviceID: 200,
+            name: "External 4K Display",
+            transportType: kAudioDeviceTransportTypeHDMI
+        )
+
+        let stateLock = OSAllocatedUnfairLock(initialState: MockAudioState(active: initialBT))
+        let observer = DefaultAudioOutputObserver(
+            readDevice: {
+                stateLock.withLock { state in
+                    state.readDeviceCalls += 1
+                    return state.active
+                }
+            },
+            readDeviceID: {
+                stateLock.withLock { state in
+                    state.readIDCalls += 1
+                    return state.active?.deviceID
+                }
+            }
+        )
+
+        observer.refreshCacheNow()
+        #expect(observer.latestCachedOutputDevice() == initialBT)
+        #expect(stateLock.withLock { $0.readDeviceCalls } == 1)
+
+        // Fast-path: live ID matches cached ID -> no full descriptor re-read
+        let hit = observer.resolveLatestOutputDevice()
+        #expect(hit == initialBT)
+        #expect(stateLock.withLock { ($0.readIDCalls, $0.readDeviceCalls) } == (1, 1))
+
+        // Switch live device BT -> HDMI without any HAL notification firing
+        stateLock.withLock { $0.active = switchedHDMI }
+        let healed = observer.resolveLatestOutputDevice()
+        #expect(healed == switchedHDMI)
+        #expect(observer.latestCachedOutputDevice() == switchedHDMI)
+        #expect(stateLock.withLock { ($0.readIDCalls, $0.readDeviceCalls) } == (2, 2))
+
+        // Next lookup hits updated cache cleanly
+        let hitAfterHeal = observer.resolveLatestOutputDevice()
+        #expect(hitAfterHeal == switchedHDMI)
+        #expect(stateLock.withLock { ($0.readIDCalls, $0.readDeviceCalls) } == (3, 2))
+
+        // Clearing active device clears cache safely
+        stateLock.withLock { $0.active = nil }
+        #expect(observer.resolveLatestOutputDevice() == nil)
+        #expect(observer.latestCachedOutputDevice() == nil)
+        await Task.yield()
+        #expect(observer.cachedOutputDevice == nil)
     }
 }

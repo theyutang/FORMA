@@ -38,74 +38,319 @@ private final class AudioListenerBlockToken: @unchecked Sendable {
     }
 }
 
+private final class SettleWorkToken: @unchecked Sendable {
+    let item: DispatchWorkItem
+    init(_ item: DispatchWorkItem) {
+        self.item = item
+    }
+}
+
 private struct AudioListenerState: @unchecked Sendable {
-    var token: AudioListenerBlockToken?
+    var defaultOutputToken: AudioListenerBlockToken?
+    var devicesChangedToken: AudioListenerBlockToken?
+    var serviceRestartedToken: AudioListenerBlockToken?
+    var settleWorkToken: SettleWorkToken?
+    var reRegisterWorkToken: SettleWorkToken?
+}
+
+private struct CachedOutputState: Sendable {
+    var version: UInt64 = 0
+    var descriptor: AudioOutputDeviceDescriptor?
 }
 
 @MainActor
 public final class DefaultAudioOutputObserver {
     private let readDevice: @Sendable () -> AudioOutputDeviceDescriptor?
+    private let readDeviceID: (@Sendable () -> UInt32?)?
+    private let settleDelay: DispatchTimeInterval
+    private let listenerQueue = DispatchQueue(label: "com.forma.display.audio-output-observer")
     private let listenerBox = OSAllocatedUnfairLock(initialState: AudioListenerState())
-    private let cachedOutputLock = OSAllocatedUnfairLock<AudioOutputDeviceDescriptor?>(initialState: nil)
-    public private(set) var cachedOutputDevice: AudioOutputDeviceDescriptor? {
-        didSet {
-            let latest = cachedOutputDevice
-            cachedOutputLock.withLock { $0 = latest }
-        }
-    }
+    private let cachedOutputLock = OSAllocatedUnfairLock(initialState: CachedOutputState())
+    public private(set) var cachedOutputDevice: AudioOutputDeviceDescriptor?
 
     public nonisolated func latestCachedOutputDevice() -> AudioOutputDeviceDescriptor? {
-        cachedOutputLock.withLock { $0 }
+        cachedOutputLock.withLock { $0.descriptor }
+    }
+
+    /// Returns the cached default audio output when its CoreAudio `AudioDeviceID` still matches
+    /// live hardware (~12µs fast check), or immediately refreshes and updates cache if CoreAudio
+    /// switched devices ahead of / despite a missed listener callback.
+    public nonisolated func resolveLatestOutputDevice() -> AudioOutputDeviceDescriptor? {
+        let current = cachedOutputLock.withLock { ($0.version, $0.descriptor) }
+        guard let readDeviceID else {
+            return current.1
+        }
+
+        let liveID = readDeviceID()
+        if let liveID {
+            if let cached = current.1, cached.deviceID == liveID {
+                return cached
+            }
+            let refreshed = readDevice()
+            let nextVersion = Self.storeDescriptor(refreshed, into: cachedOutputLock)
+            Task { @MainActor [weak self] in
+                self?.syncMainActorCachedOutput(refreshed, expectedVersion: nextVersion)
+            }
+            return refreshed
+        } else {
+            if current.1 != nil {
+                let nextVersion = Self.storeDescriptor(nil, into: cachedOutputLock)
+                Task { @MainActor [weak self] in
+                    self?.syncMainActorCachedOutput(nil, expectedVersion: nextVersion)
+                }
+            }
+            return nil
+        }
     }
 
     public init(
-        readDevice: @escaping @Sendable () -> AudioOutputDeviceDescriptor? = {
-            DefaultAudioOutputMatcher.readLiveDefaultOutputDevice()
-        }
+        readDevice: (@Sendable () -> AudioOutputDeviceDescriptor?)? = nil,
+        readDeviceID: (@Sendable () -> UInt32?)? = nil,
+        settleDelay: DispatchTimeInterval = .milliseconds(250)
     ) {
-        self.readDevice = readDevice
+        if let readDevice {
+            self.readDevice = readDevice
+            self.readDeviceID = readDeviceID
+        } else {
+            self.readDevice = { DefaultAudioOutputMatcher.readLiveDefaultOutputDevice() }
+            self.readDeviceID = readDeviceID ?? { DefaultAudioOutputMatcher.readLiveDefaultOutputDeviceID() }
+        }
+        self.settleDelay = settleDelay
     }
 
     deinit {
-        Self.unregisterListener(from: listenerBox)
+        Self.unregisterListeners(from: listenerBox, on: listenerQueue)
     }
 
     public func start() {
-        cachedOutputDevice = readDevice()
-
-        let alreadyRegistered = listenerBox.withLock { $0.token != nil }
-        guard !alreadyRegistered else { return }
-
-        var address = Self.defaultOutputPropertyAddress
-        let reader = readDevice
-        let token = AudioListenerBlockToken { [weak self] _, _ in
-            let updated = reader()
-            MainActor.assumeIsolated {
-                self?.cachedOutputDevice = updated
-            }
-        }
-
-        let status = AudioObjectAddPropertyListenerBlock(
-            AudioObjectID(kAudioObjectSystemObject),
-            &address,
-            DispatchQueue.main,
-            token.block
+        refreshCacheNow()
+        Self.installListenersIfNeeded(
+            observer: self,
+            listenerBox: listenerBox,
+            cachedOutputLock: cachedOutputLock,
+            listenerQueue: listenerQueue,
+            readDevice: readDevice,
+            settleDelay: settleDelay
         )
-
-        if status == noErr {
-            listenerBox.withLock { $0.token = token }
-            FormaLogger.display.debug("Registered CoreAudio default output property listener")
-        } else {
-            FormaLogger.display.warning("Failed to register CoreAudio output listener: \(status)")
-        }
     }
 
     public func refreshCacheNow() {
-        cachedOutputDevice = readDevice()
+        let fresh = readDevice()
+        let nextVersion = Self.storeDescriptor(fresh, into: cachedOutputLock)
+        syncMainActorCachedOutput(fresh, expectedVersion: nextVersion)
     }
 
     public func stop() {
-        Self.unregisterListener(from: listenerBox)
+        Self.unregisterListeners(from: listenerBox, on: listenerQueue)
+    }
+
+    private func syncMainActorCachedOutput(_ descriptor: AudioOutputDeviceDescriptor?, expectedVersion: UInt64) {
+        let currentVersion = cachedOutputLock.withLock { $0.version }
+        guard currentVersion == expectedVersion else { return }
+        cachedOutputDevice = descriptor
+    }
+
+    private nonisolated static func storeDescriptor(
+        _ descriptor: AudioOutputDeviceDescriptor?,
+        into lock: OSAllocatedUnfairLock<CachedOutputState>
+    ) -> UInt64 {
+        lock.withLock { state in
+            state.version &+= 1
+            state.descriptor = descriptor
+            return state.version
+        }
+    }
+
+    private enum AudioListenerSlot: Sendable {
+        case defaultOutput
+        case devicesChanged
+        case serviceRestarted
+
+        var address: AudioObjectPropertyAddress {
+            switch self {
+            case .defaultOutput: defaultOutputPropertyAddress
+            case .devicesChanged: devicesPropertyAddress
+            case .serviceRestarted: serviceRestartedPropertyAddress
+            }
+        }
+    }
+
+    private nonisolated static func commitOrDiscardListenerToken(
+        _ token: AudioListenerBlockToken,
+        slot: AudioListenerSlot,
+        listenerBox: OSAllocatedUnfairLock<AudioListenerState>,
+        queue: DispatchQueue
+    ) {
+        let duplicate = listenerBox.withLock { state -> AudioListenerBlockToken? in
+            switch slot {
+            case .defaultOutput:
+                guard state.defaultOutputToken == nil else { return token }
+                state.defaultOutputToken = token
+            case .devicesChanged:
+                guard state.devicesChangedToken == nil else { return token }
+                state.devicesChangedToken = token
+            case .serviceRestarted:
+                guard state.serviceRestartedToken == nil else { return token }
+                state.serviceRestartedToken = token
+            }
+            return nil
+        }
+        if let duplicate {
+            var rem = slot.address
+            _ = AudioObjectRemovePropertyListenerBlock(
+                AudioObjectID(kAudioObjectSystemObject),
+                &rem,
+                queue,
+                duplicate.block
+            )
+        }
+    }
+
+    private nonisolated static func installListenersIfNeeded(
+        observer: DefaultAudioOutputObserver,
+        listenerBox: OSAllocatedUnfairLock<AudioListenerState>,
+        cachedOutputLock: OSAllocatedUnfairLock<CachedOutputState>,
+        listenerQueue: DispatchQueue,
+        readDevice: @escaping @Sendable () -> AudioOutputDeviceDescriptor?,
+        settleDelay: DispatchTimeInterval
+    ) {
+        let missing = listenerBox.withLock { state -> (defaultOut: Bool, devices: Bool, restart: Bool) in
+            (
+                state.defaultOutputToken == nil,
+                state.devicesChangedToken == nil,
+                state.serviceRestartedToken == nil
+            )
+        }
+        guard missing.defaultOut || missing.devices || missing.restart else {
+            return
+        }
+
+        if missing.defaultOut {
+            var addr = defaultOutputPropertyAddress
+            let token = AudioListenerBlockToken { [weak observer] _, _ in
+                let updated = readDevice()
+                let version = storeDescriptor(updated, into: cachedOutputLock)
+                if let observer {
+                    Task { @MainActor in
+                        observer.syncMainActorCachedOutput(updated, expectedVersion: version)
+                    }
+                }
+                scheduleSettleRefresh(
+                    observer: observer,
+                    listenerBox: listenerBox,
+                    cachedOutputLock: cachedOutputLock,
+                    listenerQueue: listenerQueue,
+                    readDevice: readDevice,
+                    delay: settleDelay
+                )
+            }
+            let status = AudioObjectAddPropertyListenerBlock(
+                AudioObjectID(kAudioObjectSystemObject),
+                &addr,
+                listenerQueue,
+                token.block
+            )
+            if status == noErr {
+                commitOrDiscardListenerToken(token, slot: .defaultOutput, listenerBox: listenerBox, queue: listenerQueue)
+            } else {
+                FormaLogger.display.warning("Failed to register CoreAudio default output listener: \(status)")
+            }
+        }
+
+        if missing.devices {
+            var devAddr = devicesPropertyAddress
+            let token = AudioListenerBlockToken { [weak observer] _, _ in
+                let updated = readDevice()
+                let version = storeDescriptor(updated, into: cachedOutputLock)
+                if let observer {
+                    Task { @MainActor in
+                        observer.syncMainActorCachedOutput(updated, expectedVersion: version)
+                    }
+                }
+            }
+            let status = AudioObjectAddPropertyListenerBlock(
+                AudioObjectID(kAudioObjectSystemObject),
+                &devAddr,
+                listenerQueue,
+                token.block
+            )
+            if status == noErr {
+                commitOrDiscardListenerToken(token, slot: .devicesChanged, listenerBox: listenerBox, queue: listenerQueue)
+            } else {
+                FormaLogger.display.warning("Failed to register CoreAudio device-list listener: \(status)")
+            }
+        }
+
+        if missing.restart {
+            var restartAddr = serviceRestartedPropertyAddress
+            let token = AudioListenerBlockToken { [weak observer] _, _ in
+                FormaLogger.display.warning("CoreAudio service restarted; re-registering default output observer")
+                unregisterListeners(from: listenerBox, on: listenerQueue)
+
+                let work = DispatchWorkItem { [weak observer] in
+                    guard let obs = observer else { return }
+                    let fresh = readDevice()
+                    let version = storeDescriptor(fresh, into: cachedOutputLock)
+                    Task { @MainActor in
+                        obs.syncMainActorCachedOutput(fresh, expectedVersion: version)
+                        installListenersIfNeeded(
+                            observer: obs,
+                            listenerBox: listenerBox,
+                            cachedOutputLock: cachedOutputLock,
+                            listenerQueue: listenerQueue,
+                            readDevice: readDevice,
+                            settleDelay: settleDelay
+                        )
+                    }
+                }
+                let wrap = SettleWorkToken(work)
+                let previousRestart = listenerBox.withLock { state -> SettleWorkToken? in
+                    let old = state.reRegisterWorkToken
+                    state.reRegisterWorkToken = wrap
+                    return old
+                }
+                previousRestart?.item.cancel()
+                listenerQueue.asyncAfter(deadline: .now() + .milliseconds(200), execute: work)
+            }
+            let status = AudioObjectAddPropertyListenerBlock(
+                AudioObjectID(kAudioObjectSystemObject),
+                &restartAddr,
+                listenerQueue,
+                token.block
+            )
+            if status == noErr {
+                commitOrDiscardListenerToken(token, slot: .serviceRestarted, listenerBox: listenerBox, queue: listenerQueue)
+            } else {
+                FormaLogger.display.warning("Failed to register CoreAudio service-restart listener: \(status)")
+            }
+        }
+    }
+
+    private nonisolated static func scheduleSettleRefresh(
+        observer: DefaultAudioOutputObserver?,
+        listenerBox: OSAllocatedUnfairLock<AudioListenerState>,
+        cachedOutputLock: OSAllocatedUnfairLock<CachedOutputState>,
+        listenerQueue: DispatchQueue,
+        readDevice: @escaping @Sendable () -> AudioOutputDeviceDescriptor?,
+        delay: DispatchTimeInterval
+    ) {
+        let work = DispatchWorkItem { [weak observer] in
+            let updated = readDevice()
+            let version = storeDescriptor(updated, into: cachedOutputLock)
+            if let observer {
+                Task { @MainActor in
+                    observer.syncMainActorCachedOutput(updated, expectedVersion: version)
+                }
+            }
+        }
+        let token = SettleWorkToken(work)
+        let prev = listenerBox.withLock { state -> SettleWorkToken? in
+            let old = state.settleWorkToken
+            state.settleWorkToken = token
+            return old
+        }
+        prev?.item.cancel()
+        listenerQueue.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     private nonisolated static var defaultOutputPropertyAddress: AudioObjectPropertyAddress {
@@ -116,27 +361,64 @@ public final class DefaultAudioOutputObserver {
         )
     }
 
-    private nonisolated static func unregisterListener(from box: OSAllocatedUnfairLock<AudioListenerState>) {
-        guard let token = box.withLock({ state -> AudioListenerBlockToken? in
-            let current = state.token
-            state.token = nil
-            return current
-        }) else {
-            return
+    private nonisolated static var devicesPropertyAddress: AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDevices,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+    }
+
+    private nonisolated static var serviceRestartedPropertyAddress: AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyServiceRestarted,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+    }
+
+    private nonisolated static func unregisterListeners(
+        from box: OSAllocatedUnfairLock<AudioListenerState>,
+        on queue: DispatchQueue
+    ) {
+        let extracted = box.withLock { state -> (
+            AudioListenerBlockToken?,
+            AudioListenerBlockToken?,
+            AudioListenerBlockToken?,
+            SettleWorkToken?,
+            SettleWorkToken?
+        ) in
+            let result = (
+                state.defaultOutputToken,
+                state.devicesChangedToken,
+                state.serviceRestartedToken,
+                state.settleWorkToken,
+                state.reRegisterWorkToken
+            )
+            state = AudioListenerState()
+            return result
         }
 
-        var address = defaultOutputPropertyAddress
-        _ = AudioObjectRemovePropertyListenerBlock(
-            AudioObjectID(kAudioObjectSystemObject),
-            &address,
-            DispatchQueue.main,
-            token.block
-        )
+        extracted.3?.item.cancel()
+        extracted.4?.item.cancel()
+
+        if let tok = extracted.0 {
+            var addr = defaultOutputPropertyAddress
+            _ = AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &addr, queue, tok.block)
+        }
+        if let tok = extracted.1 {
+            var addr = devicesPropertyAddress
+            _ = AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &addr, queue, tok.block)
+        }
+        if let tok = extracted.2 {
+            var addr = serviceRestartedPropertyAddress
+            _ = AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &addr, queue, tok.block)
+        }
     }
 }
 
 public enum DefaultAudioOutputMatcher {
-    public static func readLiveDefaultOutputDevice() -> AudioOutputDeviceDescriptor? {
+    public static func readLiveDefaultOutputDeviceID() -> UInt32? {
         var defaultDevAddress = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDefaultOutputDevice,
             mScope: kAudioObjectPropertyScopeGlobal,
@@ -154,6 +436,13 @@ public enum DefaultAudioOutputMatcher {
             &deviceID
         )
         guard status == noErr, deviceID != kAudioObjectUnknown else {
+            return nil
+        }
+        return deviceID
+    }
+
+    public static func readLiveDefaultOutputDevice() -> AudioOutputDeviceDescriptor? {
+        guard let deviceID = readLiveDefaultOutputDeviceID() else {
             return nil
         }
 
@@ -178,24 +467,26 @@ public enum DefaultAudioOutputMatcher {
         }
 
         let trimmedAudioName = output.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedAudioName.isEmpty else {
-            return nil
+        if !trimmedAudioName.isEmpty {
+            if let exact = volumeCapableDisplays.first(where: {
+                $0.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .caseInsensitiveCompare(trimmedAudioName) == .orderedSame
+            }) {
+                return exact.displayID
+            }
+
+            if let partial = volumeCapableDisplays.first(where: { candidate in
+                let candidateName = candidate.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !candidateName.isEmpty else { return false }
+                return trimmedAudioName.localizedCaseInsensitiveContains(candidateName)
+                    || candidateName.localizedCaseInsensitiveContains(trimmedAudioName)
+            }) {
+                return partial.displayID
+            }
         }
 
-        if let exact = volumeCapableDisplays.first(where: {
-            $0.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                .caseInsensitiveCompare(trimmedAudioName) == .orderedSame
-        }) {
-            return exact.displayID
-        }
-
-        if let partial = volumeCapableDisplays.first(where: { candidate in
-            let candidateName = candidate.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !candidateName.isEmpty else { return false }
-            return trimmedAudioName.localizedCaseInsensitiveContains(candidateName)
-                || candidateName.localizedCaseInsensitiveContains(trimmedAudioName)
-        }) {
-            return partial.displayID
+        if volumeCapableDisplays.count == 1 {
+            return volumeCapableDisplays[0].displayID
         }
 
         return nil
