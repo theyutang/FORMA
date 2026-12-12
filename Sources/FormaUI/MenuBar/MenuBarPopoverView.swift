@@ -2007,15 +2007,10 @@ public struct MenuBarPopoverView: View {
 
     private func coreThermalSummaryItems(from snapshot: ThermalSnapshot) -> [(label: String, celsius: Double)] {
         let useAverage = (appState.thermalTemperatureAggregation == .average)
-        let candidates: [(ThermalSensorCategory, String)] = [
-            (.cpu, useAverage ? "CPU 均值" : "CPU"),
-            (.gpu, "GPU"),
-            (.soc, "SoC"),
-            (.storage, "SSD")
-        ]
+        let categories: [ThermalSensorCategory] = [.cpu, .gpu, .soc, .storage]
 
         var items: [(label: String, celsius: Double)] = []
-        for (cat, title) in candidates {
+        for cat in categories {
             let value: Double?
             if useAverage {
                 value = snapshot.coreAverageCelsius(in: cat) ?? snapshot.averageCelsius(in: cat) ?? snapshot.peakCelsius(in: cat)
@@ -2023,11 +2018,11 @@ public struct MenuBarPopoverView: View {
                 value = snapshot.peakCelsius(in: cat)
             }
             if let value {
-                items.append((title, value))
+                items.append((cat.shortLabel, value))
             }
         }
         if items.isEmpty, let boardVal = snapshot.peakCelsius(in: .boardAndPower) {
-            items.append(("主板", boardVal))
+            items.append((ThermalSensorCategory.boardAndPower.shortLabel, boardVal))
         }
         return items
     }
