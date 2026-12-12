@@ -6,6 +6,7 @@ import FormaThermal
 import FormaUI
 import Foundation
 import os
+import SwiftUI
 import Testing
 
 // MARK: - Test Doubles
@@ -1227,6 +1228,57 @@ struct FormaUIUXIntegrationTests {
         // Returning to manual mode clears notice cleanly
         appState.applyIncomingThermalSnapshot(manualSnap)
         #expect(appState.activeThermalPopoverBannerMessage == nil)
+
+        appState.prepareForSystemTermination()
+    }
+
+    @Test("UIUX-009: MenuBarLayoutConsoleView stays within detail pane width and MainConsoleView settles without layout loop")
+    @MainActor
+    func consoleViewsStayWithinViewportWidthAndSettleLayout() async {
+        let suiteName = "com.forma.tests.uiux009.consolelayout.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        var probeSource = CapabilityProbeDataSource.live
+        probeSource.readMachineModel = { "DesktopMac1,1" }
+        probeSource.readChipName = { "Apple M4" }
+        probeSource.readMacOSVersion = { "27.2.1" }
+        probeSource.readCoreTopology = { .init(performanceCoreCount: 4, efficiencyCoreCount: 6) }
+        probeSource.readMemoryBytes = { 25_769_803_776 }
+        probeSource.readHasBattery = { false }
+        probeSource.readFanCount = { 1 }
+        probeSource.readDisplays = { [] }
+        probeSource.readAudioSummary = { .init(inputCount: 0, outputCount: 2) }
+        probeSource.readSMCEndpointDetected = { true }
+        probeSource.readDDCServiceProxyDetected = { true }
+        probeSource.readAccessibilityGranted = { true }
+        probeSource.readHelperStatus = { .connected }
+        let probe = SystemCapabilityProbe(dataSource: probeSource)
+        let appState = FormaAppState(probe: probe, userDefaults: defaults)
+        appState.refreshCapabilities()
+        try? await Task.sleep(for: .milliseconds(80))
+
+        // Exercise widest layout combinations on MenuBarLayoutConsoleView
+        appState.applyMenuBarMetricsPreset(.proDeveloper)
+        appState.isMenuBarLabOptionsExpanded = true
+        let menuBarHosting = NSHostingView(
+            rootView: MenuBarLayoutConsoleView(appState: appState)
+                .frame(width: 610, alignment: .topLeading)
+        )
+        menuBarHosting.frame = NSRect(x: 0, y: 0, width: 610, height: 900)
+        menuBarHosting.layoutSubtreeIfNeeded()
+        #expect(menuBarHosting.fittingSize.width <= 610.5)
+
+        // Verify MainConsoleView settles cleanly over .overview and .menuBarAndLayout
+        appState.selectedConsoleSection = .overview
+        let consoleHosting = NSHostingView(rootView: MainConsoleView(appState: appState))
+        consoleHosting.frame = NSRect(x: 0, y: 0, width: 860, height: 640)
+        consoleHosting.layoutSubtreeIfNeeded()
+        #expect(consoleHosting.needsLayout == false)
+
+        appState.selectedConsoleSection = .menuBarAndLayout
+        consoleHosting.layoutSubtreeIfNeeded()
+        #expect(consoleHosting.needsLayout == false)
 
         appState.prepareForSystemTermination()
     }

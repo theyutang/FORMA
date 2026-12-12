@@ -115,10 +115,8 @@ public struct MainConsoleView: View {
                 }
                 .frame(maxWidth: 760, alignment: .leading)
                 .padding(20)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .containerRelativeFrame(.horizontal, alignment: .top)
+                .frame(maxWidth: .infinity, alignment: .top)
             }
-            .scrollBounceBehavior(.basedOnSize)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -2380,6 +2378,7 @@ public struct MainConsoleView: View {
             Text(subtitle)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -2408,6 +2407,7 @@ public struct MainConsoleView: View {
             Text(value)
                 .font(.body.monospacedDigit())
                 .multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
