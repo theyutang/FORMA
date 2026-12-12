@@ -35,28 +35,23 @@ public struct MenuBarMetricsSettingsCard: View {
         let isTemplateActive = MenuBarBrandIconRenderer.shouldUseTemplateRendering(for: liveSnapshot)
 
         VStack(alignment: .leading, spacing: 14) {
-            // MARK: Header & Live Sampling / Width Badges
+            // MARK: Header & Live Sampling Badge
             HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Label("菜单栏常驻多指标监控条（按位掩码精确采样）", systemImage: "menubar.rectangle")
+                    Label("菜单栏状态监控显示", systemImage: "menubar.rectangle")
                         .font(.headline)
-                    Text("自由勾选单项或双行成对黄金组并调整顺序；开哪项采哪项，全关或仅开防休眠徽章时严格 0 轮询。")
+                    Text("自由勾选想在顶部菜单栏常驻显示的系统数据并调整顺序；未勾选的项目不会后台运行。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
-                VStack(alignment: .trailing, spacing: 4) {
-                    StatusPill(
-                        appState.menuBarSamplingSummaryText,
-                        tone: (!appState.needsSystemMenuBarSampling && !appState.needsThermalMenuBarSampling)
-                            ? .positive
-                            : .neutral
-                    )
-                    StatusPill(
-                        "估算总宽约 \(Int(estimatedWidth.rounded())) pt",
-                        tone: isWidthWarning ? .warning : .neutral
-                    )
-                }
+                StatusPill(
+                    appState.menuBarSamplingSummaryText,
+                    tone: (!appState.needsSystemMenuBarSampling && !appState.needsThermalMenuBarSampling)
+                        ? .positive
+                        : .neutral
+                )
             }
 
             if isWidthWarning {
@@ -65,10 +60,12 @@ public struct MenuBarMetricsSettingsCard: View {
                         .foregroundStyle(.orange)
                         .font(.caption)
                         .padding(.top, 1)
-                    Text("当前估算总宽约 \(Int(estimatedWidth.rounded())) pt（超过 \(Int(FormaAppState.menuBarWidthSoftWarningThreshold)) pt 建议上限）。在小屏或应用菜单较长时，macOS 可能会动态折叠右侧项；建议改用双行成对组合或隐藏品牌图标以节省空间。")
+                    Text("当前菜单栏监控内容较宽，在小屏或前景应用菜单较长时，macOS 可能会自动收起部分状态；建议改用「双行组合」或关闭部分不常用项。")
                         .font(.caption)
                         .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
                 .background(
@@ -86,27 +83,29 @@ public struct MenuBarMetricsSettingsCard: View {
 
             // MARK: WYSIWYG Live Menu Bar Preview (Reality First — Strictly Real Live Values)
             VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("实时顶栏预览（真实采集数值，直接复用系统顶栏渲染引擎）")
+                HStack(spacing: 8) {
+                    Text("菜单栏效果预览")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                     Spacer()
                     StatusPill(
-                        isTemplateActive ? "模板自动反色" : "动态语义色/彩色",
-                        tone: isTemplateActive ? .positive : .neutral
+                        isTemplateActive ? "随系统明暗自动适配" : "异常时彩色提醒",
+                        tone: .neutral
                     )
                 }
 
                 HStack(spacing: 10) {
                     livePreviewStrip(snapshot: liveSnapshot, isDarkMenuBar: true)
+                        .frame(maxWidth: .infinity)
                     livePreviewStrip(snapshot: liveSnapshot, isDarkMenuBar: false)
+                        .frame(maxWidth: .infinity)
                 }
             }
 
             // MARK: One-Click Presets
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("一键场景预设")
+                    Text("一键预设")
                         .font(.subheadline.weight(.semibold))
                     Spacer()
                     Button("恢复默认") {
@@ -131,6 +130,7 @@ public struct MenuBarMetricsSettingsCard: View {
                                         .font(.caption2.weight(.semibold))
                                     Text(preset.title)
                                         .font(.caption.weight(.semibold))
+                                        .lineLimit(1)
                                 }
                                 Text(preset.subtitle)
                                     .font(.caption2)
@@ -165,10 +165,10 @@ public struct MenuBarMetricsSettingsCard: View {
 
             // MARK: 3-Style Layout Switcher
             VStack(alignment: .leading, spacing: 6) {
-                Text("顶栏排版样式（默认样式 A · 极简双行）")
+                Text("菜单栏排版样式")
                     .font(.subheadline.weight(.semibold))
 
-                Picker("顶栏排版样式", selection: $appState.menuBarMetricsLayoutStyle) {
+                Picker("菜单栏排版样式", selection: $appState.menuBarMetricsLayoutStyle) {
                     ForEach(MenuBarMetricsLayoutStyle.allCases) { style in
                         Text(style.shortLabel).tag(style)
                     }
@@ -179,56 +179,41 @@ public struct MenuBarMetricsSettingsCard: View {
                 Text(appState.menuBarMetricsLayoutStyle.styleDescription)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
-            // MARK: Compact Display Options
-            VStack(alignment: .leading, spacing: 8) {
-                Toggle(isOn: $appState.hideBrandIconWhenMetricsVisible) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("有活跃指标显示时隐藏 A2 品牌图标（节省 22 pt 宽）")
-                            .font(.subheadline.weight(.medium))
-                        Text(
-                            visibleItems.isEmpty && appState.hideBrandIconWhenMetricsVisible
-                                ? "当前无实际可见指标，已触发防入口消失保底机制：强制显示 A2 图标。"
-                                : "当实际可见指标为 0（例如全关或仅开未激活的防休眠徽章）时，系统自动保底显示 A2 图标。"
-                        )
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    }
-                }
-                .toggleStyle(.switch)
-                .controlSize(.small)
+            // MARK: Compact Display Options (Aligned Edge-to-Edge)
+            VStack(alignment: .leading, spacing: 10) {
+                alignedSwitchRow(
+                    title: "显示监控数据时隐藏 FORMA 图标",
+                    subtitle: visibleItems.isEmpty && appState.hideBrandIconWhenMetricsVisible
+                        ? "当前未显示任何监控数据，已自动保留 FORMA 图标以免找不到菜单入口。"
+                        : "菜单栏已有数据展示时可隐藏图标以节省空间；若全部关闭会自动保留图标。",
+                    isOn: $appState.hideBrandIconWhenMetricsVisible
+                )
 
-                Toggle(isOn: $appState.menuBarUsesSemanticAlertColors) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("异常阈值与防休眠激活时启用动态系统告警色")
-                            .font(.subheadline.weight(.medium))
-                        Text("常态下仍保持单色模板自动反色；仅内存吃紧、CPU 温度 ≥ 85°C、样式 B 核载 ≥ 80% 或防休眠开启时使用 macOS 动态系统色，并同步保留数字 / ▲ / ! 非色提示。")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .toggleStyle(.switch)
-                .controlSize(.small)
+                Divider()
 
-                Toggle(
+                alignedSwitchRow(
+                    title: "高负载、高温或开启防休眠时彩色提醒",
+                    subtitle: "平时保持黑白融入菜单栏；内存吃紧、温度 ≥ 85°C、负载 ≥ 80% 或开启防休眠时使用系统提示色。",
+                    isOn: $appState.menuBarUsesSemanticAlertColors
+                )
+
+                Divider()
+
+                alignedSwitchRow(
+                    title: "在菜单栏弹窗内显示实时网速",
+                    subtitle: "仅在展开菜单栏弹窗时刷新物理网卡速率（已自动忽略本地与 VPN 虚拟重复流量）。",
                     isOn: Binding(
                         get: { appState.showsNetworkSpeedInPopover },
                         set: { appState.setShowsNetworkSpeedInPopover($0) }
                     )
-                ) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("在菜单栏弹窗内保留实时网速显示")
-                            .font(.subheadline.weight(.medium))
-                        Text("独立于顶栏网速开关，仅在展开弹窗时采集物理网卡速率（自动过滤 lo0 与 utun 隧道双计）。")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .toggleStyle(.switch)
-                .controlSize(.small)
+                )
 
-                HStack(spacing: 12) {
+                Divider()
+
+                HStack(spacing: 14) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("内存显示单位")
                             .font(.caption.weight(.medium))
@@ -258,10 +243,12 @@ public struct MenuBarMetricsSettingsCard: View {
                             .controlSize(.small)
                         }
                     }
+
+                    Spacer(minLength: 0)
                 }
-                .padding(.top, 2)
             }
-            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
             .background(subContainerFill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -272,11 +259,11 @@ public struct MenuBarMetricsSettingsCard: View {
             if !overlapWarnings.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Label("检测到重复指标组合", systemImage: "exclamationmark.circle.fill")
+                        Label("检测到重复显示项", systemImage: "exclamationmark.circle.fill")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.orange)
                         Spacer()
-                        Button("一键去重（保留成对组）") {
+                        Button("一键合并去重") {
                             appState.deduplicateOverlappingMenuBarMetrics()
                         }
                         .buttonStyle(.bordered)
@@ -286,8 +273,10 @@ public struct MenuBarMetricsSettingsCard: View {
                         Text("· \(warning.message)")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
                 .background(
                     Color.orange.opacity(highContrastSurface ? 0.18 : 0.09),
@@ -307,10 +296,10 @@ public struct MenuBarMetricsSettingsCard: View {
             // MARK: Metric Catalog Toggles & Reordering
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("逐项勾选与排序（从左到右对应上到下顺序）")
+                    Text("逐项勾选与排序（从上到下对应菜单栏从左到右）")
                         .font(.subheadline.weight(.semibold))
                     Spacer()
-                    Text("已勾选 \(appState.orderedEnabledMenuBarMetrics.count) / \(appState.availableMenuBarMetricItems.count) 项")
+                    Text("已选 \(appState.orderedEnabledMenuBarMetrics.count) / \(appState.availableMenuBarMetricItems.count) 项")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -320,26 +309,50 @@ public struct MenuBarMetricsSettingsCard: View {
                     metricRow(
                         item: item,
                         index: index,
-                        totalCount: available.count,
-                        liveSnapshot: liveSnapshot
+                        totalCount: available.count
                     )
                 }
 
                 if !appState.menuBarHasBattery || !appState.menuBarHasFans {
                     let hiddenReasons: [String] = [
-                        !appState.menuBarHasBattery ? "当前桌面机型无内置电池，已自动隐藏「电池 / 实时功率」并保持 0 电池采样" : nil,
-                        !appState.menuBarHasFans ? "当前无风扇机型已自动隐藏独立「风扇转速」，「散热对」仅显示温度" : nil
+                        !appState.menuBarHasBattery ? "台式机无内置电池，已自动隐藏电池项目" : nil,
+                        !appState.menuBarHasFans ? "无风扇机型已隐藏独立风扇转速，温控仅显示温度" : nil
                     ].compactMap { $0 }
 
-                    Text("硬件能力自适应：\(hiddenReasons.joined(separator: "；"))。")
+                    Text("设备自适应：\(hiddenReasons.joined(separator: "；"))。")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .padding(.top, 2)
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .formaSurface(.compactCard, cornerRadius: 14)
+    }
+
+    private func alignedSwitchRow(
+        title: String,
+        subtitle: String,
+        isOn: Binding<Bool>
+    ) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline.weight(.medium))
+                Text(subtitle)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .accessibilityLabel(title)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func livePreviewStrip(
@@ -352,9 +365,10 @@ public struct MenuBarMetricsSettingsCard: View {
         )
 
         return HStack(spacing: 10) {
-            Text(isDarkMenuBar ? "深色顶栏" : "浅色顶栏")
+            Text(isDarkMenuBar ? "深色菜单栏" : "浅色菜单栏")
                 .font(.caption2.weight(.medium))
                 .foregroundStyle(isDarkMenuBar ? Color.white.opacity(0.68) : Color.black.opacity(0.58))
+                .lineLimit(1)
 
             Spacer(minLength: 4)
 
@@ -402,25 +416,9 @@ public struct MenuBarMetricsSettingsCard: View {
     private func metricRow(
         item: MenuBarMetricItem,
         index: Int,
-        totalCount: Int,
-        liveSnapshot: MenuBarMetricsRenderSnapshot
+        totalCount: Int
     ) -> some View {
         let isEnabled = appState.isMenuBarMetricEnabled(item)
-        let widthPt = MenuBarBrandIconRenderer.slotWidth(
-            for: item,
-            layoutStyle: appState.menuBarMetricsLayoutStyle,
-            memoryUnit: appState.menuBarMemoryDisplayUnit,
-            fanUnit: appState.menuBarFanDisplayUnit,
-            hasFans: appState.menuBarHasFans,
-            sleepGuardActive: liveSnapshot.sleepGuardActive,
-            hasSleepCountdown: liveSnapshot.sleepGuardCountdownText != nil
-        )
-        let widthLabel: String = {
-            if item == .sleepGuardBadge && !liveSnapshot.sleepGuardActive {
-                return "未激活 0 pt"
-            }
-            return "\(Int(widthPt.rounded())) pt"
-        }()
 
         return HStack(spacing: 10) {
             Toggle(
@@ -439,12 +437,13 @@ public struct MenuBarMetricsSettingsCard: View {
                 .foregroundStyle(isEnabled ? Color.accentColor : Color.secondary)
                 .frame(width: 18)
 
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(item.title)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(isEnabled ? .primary : .secondary)
-                    Text(item.category.displayName)
+                        .lineLimit(1)
+                    Text(item.category.shortTag)
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 5)
@@ -453,24 +452,19 @@ public struct MenuBarMetricsSettingsCard: View {
                 }
                 Text(
                     item == .thermalAndFan && !appState.menuBarHasFans
-                        ? "当前无风扇机型自动降级为仅显示 CPU 核心温度"
+                        ? "当前无风扇机型自动仅显示 CPU 平均温度"
                         : item.subtitle
                 )
                 .font(.caption2)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             }
 
-            Spacer(minLength: 6)
+            Spacer(minLength: 8)
 
-            StatusPill(
-                item.samplingCostTag,
-                tone: item == .sleepGuardBadge ? .positive : .neutral
-            )
-
-            Text(widthLabel)
-                .font(.caption2.weight(.medium).monospacedDigit())
+            Text(item.samplingCostTag)
+                .font(.caption2)
                 .foregroundStyle(.secondary)
-                .frame(minWidth: 44, alignment: .trailing)
 
             HStack(spacing: 4) {
                 Button {
@@ -481,8 +475,8 @@ public struct MenuBarMetricsSettingsCard: View {
                 .buttonStyle(.bordered)
                 .controlSize(.mini)
                 .disabled(index == 0)
-                .help("在顶栏中向左移")
-                .accessibilityLabel("将\(item.title)在顶栏中向左移")
+                .help("在菜单栏中左移")
+                .accessibilityLabel("将\(item.title)在菜单栏中左移")
 
                 Button {
                     appState.moveMenuBarMetricDown(item)
@@ -492,10 +486,11 @@ public struct MenuBarMetricsSettingsCard: View {
                 .buttonStyle(.bordered)
                 .controlSize(.mini)
                 .disabled(index == totalCount - 1)
-                .help("在顶栏中向右移")
-                .accessibilityLabel("将\(item.title)在顶栏中向右移")
+                .help("在菜单栏中右移")
+                .accessibilityLabel("将\(item.title)在菜单栏中右移")
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(

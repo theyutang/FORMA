@@ -12,27 +12,27 @@ public enum FormaSliderStyle: String, Codable, CaseIterable, Identifiable, Senda
     public var shortLabel: String {
         switch self {
         case .controlCenterFullCapsule:
-            return "控制中心饱满液态胶囊（默认）"
+            return "控制中心饱满胶囊（默认）"
         case .slimLiquidTrack:
-            return "纤薄精致液态轨道胶囊"
+            return "纤薄轨道圆滑块"
         }
     }
 
     public var fullTitle: String {
         switch self {
         case .controlCenterFullCapsule:
-            return "控制中心饱满液态胶囊（内嵌图标 + 细高光）"
+            return "饱满胶囊滑块（默认）"
         case .slimLiquidTrack:
-            return "纤薄精致液态轨道胶囊"
+            return "纤薄轨道滑块"
         }
     }
 
     public var styleDescription: String {
         switch self {
         case .controlCenterFullCapsule:
-            return "复刻 macOS 原生控制中心饱满液态胶囊，内嵌动态对比度前置图标与柔和顶部高光，彻底消除 NSSlider 点击轨道瞬移闪跳。"
+            return "贴近 macOS 控制中心的饱满胶囊手感，点按或拖动都跟手顺滑，不会突然跳动。"
         case .slimLiquidTrack:
-            return "纤薄连续液态轨道搭配圆润悬浮玻璃滑块，视觉更轻盈紧凑，同样支持平滑跟手拖拽与零闪现定位。"
+            return "纤薄连续轨道搭配圆润小滑块，视觉更轻盈紧凑，同样支持平滑跟手拖拽。"
         }
     }
 }

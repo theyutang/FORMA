@@ -30,10 +30,6 @@ final class DisplayOSDViewModel {
         }
     }
 
-    var isSubZeroActive: Bool {
-        contextHint?.contains("超暗") == true
-    }
-
     var isMutedState: Bool {
         if case let .muted(muted) = kind {
             return muted
@@ -52,17 +48,26 @@ struct DisplayOSDContentView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var activeSemanticColor: Color {
-        if model.isBrightnessKind {
-            return model.isSubZeroActive ? .cyan : .orange
-        } else {
-            return model.isMutedState ? .orange : .blue
+    private var isHighContrast: Bool {
+        colorSchemeContrast == .increased || reduceTransparency
+    }
+
+    private var osdPrimaryForeground: Color {
+        if isHighContrast {
+            return colorScheme == .dark ? Color.white : Color.black
         }
+        return colorScheme == .dark ? Color.white.opacity(0.92) : Color.primary.opacity(0.84)
+    }
+
+    private var osdMutedIconForeground: Color {
+        if isHighContrast {
+            return colorScheme == .dark ? Color.white.opacity(0.82) : Color.black.opacity(0.74)
+        }
+        return Color.secondary
     }
 
     private var trackBackgroundColor: Color {
-        let highContrast = (colorSchemeContrast == .increased || reduceTransparency)
-        if highContrast {
+        if isHighContrast {
             return colorScheme == .dark ? Color.white.opacity(0.28) : Color.black.opacity(0.22)
         }
         return colorScheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.12)
@@ -87,7 +92,7 @@ struct DisplayOSDContentView: View {
                 if let hint = model.contextHint {
                     Text(hint)
                         .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(model.isSubZeroActive ? Color.cyan : Color.secondary)
+                        .foregroundStyle(Color.secondary)
                         .lineLimit(1)
                 }
 
@@ -99,7 +104,7 @@ struct DisplayOSDContentView: View {
                         Capsule()
                             .fill(trackBackgroundColor)
                         Capsule()
-                            .fill(activeSemanticColor.opacity(0.94))
+                            .fill(osdPrimaryForeground)
                             .frame(width: fillWidth)
                             .animation(
                                 reduceMotion ? nil : .interactiveSpring(response: 0.16, dampingFraction: 0.9),
@@ -133,7 +138,7 @@ struct DisplayOSDContentView: View {
             if let hint = model.contextHint {
                 Text(hint)
                     .font(.caption2.weight(.medium))
-                    .foregroundStyle(model.isSubZeroActive ? Color.cyan : Color.secondary)
+                    .foregroundStyle(Color.secondary)
                     .lineLimit(1)
             } else {
                 Spacer()
@@ -149,7 +154,7 @@ struct DisplayOSDContentView: View {
                                 .fill(trackBackgroundColor)
                             if segmentFill > 0 {
                                 Rectangle()
-                                    .fill(activeSemanticColor.opacity(0.94))
+                                    .fill(osdPrimaryForeground)
                                     .frame(width: geo.size.width * segmentFill)
                             }
                         }
@@ -180,7 +185,7 @@ struct DisplayOSDContentView: View {
         if model.isBrightnessKind {
             Image(systemName: "sun.max.fill")
                 .font(.system(size: size, weight: .medium))
-                .foregroundStyle(activeSemanticColor)
+                .foregroundStyle(osdPrimaryForeground)
                 .rotationEffect(.degrees(reduceMotion ? 0 : model.normalizedValue * 90.0))
                 .animation(
                     reduceMotion ? nil : .interactiveSpring(response: 0.20, dampingFraction: 0.88),
@@ -192,13 +197,13 @@ struct DisplayOSDContentView: View {
                 Image(systemName: "speaker.wave.3.fill", variableValue: model.normalizedValue)
                     .symbolRenderingMode(.hierarchical)
                     .font(.system(size: size, weight: .medium))
-                    .foregroundStyle(activeSemanticColor)
+                    .foregroundStyle(osdPrimaryForeground)
                     .opacity(model.isMutedState ? 0.0 : 1.0)
 
                 Image(systemName: "speaker.slash.fill")
                     .symbolRenderingMode(.hierarchical)
                     .font(.system(size: size, weight: .medium))
-                    .foregroundStyle(Color.orange)
+                    .foregroundStyle(osdMutedIconForeground)
                     .opacity(model.isMutedState ? 1.0 : 0.0)
             }
             .frame(width: frameSize, height: frameSize, alignment: .leading)

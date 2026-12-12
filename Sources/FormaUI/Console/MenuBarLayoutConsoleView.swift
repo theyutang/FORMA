@@ -12,11 +12,12 @@ public struct MenuBarLayoutConsoleView: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("菜单栏与外观定制")
+                Text("外观、菜单栏与启动")
                     .font(.title2.weight(.semibold))
-                Text("实时切换弹窗 Liquid Glass 视觉方案、状态栏多指标监控与弹窗模块显隐排序。")
+                Text("自定义控制弹窗视觉风格、菜单栏实时监控内容、模块显示顺序与开机自启。")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             popoverVisualStyleCard
@@ -25,20 +26,15 @@ public struct MenuBarLayoutConsoleView: View {
             demoComparisonShowcaseCard
             loginItemAutoLaunchCard
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    // MARK: - Card 0A: Popover Liquid Glass Visual Style (Plan A / B / C Live Demo)
+    // MARK: - Card 0A: Popover Visual Style
 
     private var popoverVisualStyleCard: some View {
         VStack(alignment: .leading, spacing: 11) {
-            HStack {
-                Label("弹窗 Liquid Glass 视觉方案（默认方案 A · 轻盈透色）", systemImage: "paintpalette.fill")
-                    .font(.headline)
-                Spacer()
-                Toggle("在弹窗顶部显示切换条", isOn: $appState.showVisualStyleSwitcherInPopover)
-                    .font(.caption)
-                    .toggleStyle(.checkbox)
-            }
+            Label("控制弹窗外观风格", systemImage: "paintpalette.fill")
+                .font(.headline)
 
             Picker("弹窗视觉方案", selection: $appState.popoverVisualStyle) {
                 ForEach(FormaPopoverVisualStyle.allCases) { style in
@@ -79,6 +75,7 @@ public struct MenuBarLayoutConsoleView: View {
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(3)
+                                .fixedSize(horizontal: false, vertical: true)
                                 .multilineTextAlignment(.leading)
                         }
                         .padding(9)
@@ -96,6 +93,7 @@ public struct MenuBarLayoutConsoleView: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .formaSurface(.compactCard, cornerRadius: 14)
     }
@@ -105,7 +103,7 @@ public struct MenuBarLayoutConsoleView: View {
     private var loginItemAutoLaunchCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("开机自动启动（原生登录项）", systemImage: "power.circle.fill")
+                Label("开机自动启动", systemImage: "power.circle.fill")
                     .font(.headline)
                 Spacer()
                 StatusPill(
@@ -116,26 +114,34 @@ public struct MenuBarLayoutConsoleView: View {
                 )
             }
 
-            Toggle(
-                isOn: Binding(
-                    get: { appState.isLoginItemEnabled },
-                    set: { appState.setLoginItemEnabled($0) }
-                )
-            ) {
+            HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("登录 macOS 时自动启动 FORMA")
                         .font(.subheadline.weight(.medium))
                     Text(appState.loginItemStatus.detailNote)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                Spacer(minLength: 8)
+                Toggle(
+                    "",
+                    isOn: Binding(
+                        get: { appState.isLoginItemEnabled },
+                        set: { appState.setLoginItemEnabled($0) }
+                    )
+                )
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .disabled(appState.loginItemStatus == .unavailable)
             }
-            .disabled(appState.loginItemStatus == .unavailable)
 
             if !appState.isRunningFromApplications && appState.loginItemStatus != .unavailable {
-                Text("提示：建议从 /Applications/FORMA.app 启动后再开启开机自启，避免开发目录移动导致登录项失效。")
+                Text("提示：建议将应用放在 /Applications/FORMA.app 后再开启开机自启，以免位置变化导致自启失效。")
                     .font(.caption)
                     .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if let errorMessage = appState.loginItemErrorMessage {
@@ -156,6 +162,7 @@ public struct MenuBarLayoutConsoleView: View {
                 .controlSize(.small)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .formaSurface(.compactCard, cornerRadius: 14)
     }
@@ -165,7 +172,7 @@ public struct MenuBarLayoutConsoleView: View {
     private var popoverModuleOrderAndVisibilityCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("弹窗模块开关与排序", systemImage: "rectangle.grid.1x2.fill")
+                Label("弹窗卡片显示与排序", systemImage: "rectangle.grid.1x2.fill")
                     .font(.headline)
                 Spacer()
                 Button("恢复默认") {
@@ -175,9 +182,10 @@ public struct MenuBarLayoutConsoleView: View {
                 .controlSize(.small)
             }
 
-            Text("快捷场景默认隐藏以保持弹窗紧凑，按需随时勾选开启；隐藏的模块在打开弹窗时严格零轮询。")
+            Text("智能场景默认隐藏以保持弹窗简洁，按需勾选开启；隐藏的卡片不会占用后台资源。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
 
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(appState.popoverCardOrder.enumerated()), id: \.element.id) { index, card in
@@ -205,12 +213,13 @@ public struct MenuBarLayoutConsoleView: View {
                             Text(card.subtitle)
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
 
-                        Spacer()
+                        Spacer(minLength: 6)
 
                         if !isEnabled {
-                            StatusPill("已隐藏 · 弹窗 0 轮询", tone: .neutral)
+                            StatusPill("已隐藏", tone: .neutral)
                         }
 
                         HStack(spacing: 4) {
@@ -246,41 +255,45 @@ public struct MenuBarLayoutConsoleView: View {
             Divider()
                 .padding(.vertical, 2)
 
-            HStack(spacing: 10) {
-                Toggle(isOn: $appState.showsQuickFanControlsInPopover) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("在温控卡片内显示快捷风扇控制开关")
-                            .font(.subheadline.weight(.semibold))
-                        Text("开启后可在菜单栏弹窗直接一键切换「自动 / 静音 / 积极 / 高载 / 定速」并快速拖动固定转速（仅在特权温控助手就绪且存在风扇时显示）。")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("在弹窗温控卡片中显示快捷调速开关")
+                        .font(.subheadline.weight(.semibold))
+                    Text("开启后可在菜单栏弹窗里直接切换「自动 / 静音 / 积极 / 高载 / 定速」或拖动固定转速（需硬件风扇与温控服务就绪）。")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .toggleStyle(.switch)
-                .controlSize(.small)
+                Spacer(minLength: 8)
+                Toggle("", isOn: $appState.showsQuickFanControlsInPopover)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .accessibilityLabel("在弹窗温控卡片中显示快捷调速开关")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .formaSurface(.compactCard, cornerRadius: 14)
     }
 
-    // MARK: - Card 3: 3-Group Live Physical Demo Switchers
+    // MARK: - Card 3: Icon, Slider & Scrollbar Customization
 
     private var demoComparisonShowcaseCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("顶栏图标与交互细节定制", systemImage: "sparkles.rectangle.stack.fill")
+            Label("图标与操作细节", systemImage: "sparkles.rectangle.stack.fill")
                 .font(.headline)
 
-            // Demo Group 1: Menu Bar A2 Logo Style (pure icon focus; full live multi-metric preview lives in MenuBarMetricsSettingsCard above)
+            // Group 1: Menu Bar Brand Icon Style
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("① 顶栏专属图标（彻底替换默认设置符号）")
+                    Text("菜单栏图标风格")
                         .font(.subheadline.weight(.semibold))
                     Spacer()
-                    StatusPill("实时同步系统顶栏", tone: .positive)
+                    StatusPill("实时同步", tone: .neutral)
                 }
 
                 Picker("顶栏图标风格", selection: $appState.menuBarIconStyle) {
@@ -294,6 +307,7 @@ public struct MenuBarLayoutConsoleView: View {
                 Text(appState.menuBarIconStyle.styleDescription)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 HStack(spacing: 10) {
                     A2BentoSimulatedMenuBarStrip(
@@ -304,6 +318,7 @@ public struct MenuBarLayoutConsoleView: View {
                         downloadBytesPerSec: nil,
                         forceColorScheme: .dark
                     )
+                    .frame(maxWidth: .infinity)
                     A2BentoSimulatedMenuBarStrip(
                         iconStyle: appState.menuBarIconStyle,
                         showNetworkSpeed: false,
@@ -312,19 +327,22 @@ public struct MenuBarLayoutConsoleView: View {
                         downloadBytesPerSec: nil,
                         forceColorScheme: .light
                     )
+                    .frame(maxWidth: .infinity)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
             .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-            // Demo Group 2: Global Liquid Capsule Slider Feel
+            // Group 2: Slider Feel
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("② 全局控制滑块手感（消除默认 NSSlider 点按轨道瞬移闪现）")
+                    Text("滑块样式与跟手度")
                         .font(.subheadline.weight(.semibold))
                     Spacer()
-                    Text("试拖数值：\(Int((appState.demoSliderPreviewValue * 100).rounded()))%")
+                    Text("试拖：\(Int((appState.demoSliderPreviewValue * 100).rounded()))%")
                         .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.secondary)
                 }
 
                 Picker("全局滑块样式", selection: $appState.sliderStyle) {
@@ -338,6 +356,7 @@ public struct MenuBarLayoutConsoleView: View {
                 Text(appState.sliderStyle.styleDescription)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 FormaLiquidSlider(
                     id: "console-demo-live-slider",
@@ -352,12 +371,13 @@ public struct MenuBarLayoutConsoleView: View {
                 )
                 .padding(.top, 2)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
             .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-            // Demo Group 3: Popover Right Scrollbar Style + Optional Layout A/B/C Switcher
+            // Group 3: Popover Right Scrollbar Style + Optional Lab Layout Switchers
             VStack(alignment: .leading, spacing: 8) {
-                Text("③ 菜单栏弹窗右侧滚动指示条")
+                Text("弹窗右侧滚动条样式")
                     .font(.subheadline.weight(.semibold))
 
                 Picker("弹窗滚动条样式", selection: $appState.popoverScrollbarStyle) {
@@ -371,31 +391,61 @@ public struct MenuBarLayoutConsoleView: View {
                 Text(appState.popoverScrollbarStyle.styleDescription)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 Divider()
                     .padding(.vertical, 2)
 
-                HStack {
-                    Text("弹窗整体信息架构（方案 A 原生控制中心风已定版为默认主界面）")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Toggle("在弹窗顶部显示方案切换条", isOn: $appState.showLayoutDemoSwitcherInPopover)
-                        .font(.caption)
-                        .toggleStyle(.checkbox)
-                }
+                DisclosureGroup("高级外观对比选项", isExpanded: $appState.isMenuBarLabOptionsExpanded) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(alignment: .center, spacing: 12) {
+                            Text("在弹窗顶部显示外观切换条（方案 A/B/C）")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Toggle("", isOn: $appState.showVisualStyleSwitcherInPopover)
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .controlSize(.small)
+                        }
 
-                Picker("菜单栏布局方案", selection: $appState.selectedLayoutStyle) {
-                    ForEach(MenuBarLayoutStyle.allCases) { style in
-                        Text(style.fullTitle).tag(style)
+                        HStack(alignment: .center, spacing: 12) {
+                            Text("在弹窗顶部显示布局对比条")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Toggle("", isOn: $appState.showLayoutDemoSwitcherInPopover)
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .controlSize(.small)
+                        }
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("弹窗排版布局")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                            Picker("菜单栏布局方案", selection: $appState.selectedLayoutStyle) {
+                                ForEach(MenuBarLayoutStyle.allCases) { style in
+                                    Text(style.fullTitle).tag(style)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            Text(appState.selectedLayoutStyle.styleDescription)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
+                    .padding(.top, 8)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                .font(.caption.weight(.medium))
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
             .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .formaSurface(.compactCard, cornerRadius: 14)
     }

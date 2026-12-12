@@ -70,9 +70,9 @@ public enum AudioVolumeControlCapability: Codable, Sendable, Equatable {
     public var badgeText: String {
         switch self {
         case .nativeCoreAudio:
-            return "系统原生"
+            return "系统调节"
         case .hardwareDDC:
-            return "硬件音量"
+            return "显示器音量"
         case .unsupportedFixedLevel:
             return "不支持调音"
         }
@@ -179,17 +179,17 @@ public enum AudioCapturePermissionState: Codable, Sendable, Equatable {
     public var badgeText: String {
         switch self {
         case .standbyNotRequested:
-            return "按需懒触发（零骚扰）"
+            return "按需授权"
         case .probeTriggeredAwaitingPlayback:
-            return "已触发权限检查（调节播放中应用确认）"
+            return "已发起授权（播放声音确认）"
         case .activeAwaitingSignal:
-            return "分流就绪（等待音频帧）"
+            return "等待声音输入"
         case .activeConfirmed:
-            return "已授权生效"
+            return "已授权"
         case .noSignalDetected, .suspectedSilentOrDenied:
-            return "未检测到音频信号"
+            return "未检测到声音输出"
         case .deniedOrFailed:
-            return "未授权或挂载异常"
+            return "未授权或启用失败"
         }
     }
 

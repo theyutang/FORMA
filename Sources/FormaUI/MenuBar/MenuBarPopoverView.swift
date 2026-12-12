@@ -218,7 +218,7 @@ public struct MenuBarPopoverView: View {
                 Image(systemName: "square.grid.2x2")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
-                Text("布局实物 Demo 切换")
+                Text("弹窗布局对比")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -250,8 +250,8 @@ public struct MenuBarPopoverView: View {
                             .foregroundStyle(.orange)
                         Text(
                             !appState.isAccessibilityPermissionReady
-                                ? "键盘亮度热键待授权（辅助功能）"
-                                : "特权温控助手待批准或连接"
+                                ? "请开启「辅助功能」以使用键盘快捷键"
+                                : "后台风扇调速服务待开启"
                         )
                         .font(.caption2.weight(.medium))
                         .lineLimit(1)
@@ -2111,11 +2111,11 @@ public struct MenuBarPopoverView: View {
         }
         switch mode {
         case .hardwareDDC:
-            return "直连显示器硬件背光调节（DDC/CI 协议），画质无损"
+            return "直接调节显示器硬件背光，无损画面色彩"
         case .nativeApple:
             return "Apple 原生硬件背光控制"
         case .softwareGammaOverlay:
-            return "当前显示器不支持硬件背光协议，已降级为软件遮罩调暗"
+            return "当前显示器不支持硬件亮度调节，已改用软件调暗"
         case .unprobed:
             return "正在检测显示器硬件控制能力"
         }
@@ -2137,7 +2137,7 @@ public struct MenuBarPopoverView: View {
         case .nativeCoreAudio:
             return "通过 macOS 系统原生音频通道调节音量"
         case .hardwareDDC:
-            return "直接控制外接显示器内置扬声器的硬件音量（DDC 0x62）"
+            return "直接调节外接显示器内置扬声器的硬件音量"
         case let .unsupportedFixedLevel(reason):
             return reason
         }

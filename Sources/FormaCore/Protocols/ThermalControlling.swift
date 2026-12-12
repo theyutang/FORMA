@@ -49,9 +49,9 @@ public enum ThermalTemperatureAggregation: String, Codable, Sendable, Equatable,
     public var detailText: String {
         switch self {
         case .average:
-            return "取全部主核心探头均值（排除单点瞬时尖峰），日常最平稳、不因短时后台任务误提速"
+            return "取全部核心的平均温度，屏蔽单核瞬间波动，日常转速更平稳安静。"
         case .peak:
-            return "追踪组内最热单核温度，对单核重度突发负载反应更积极（仍受平滑阻尼保护）"
+            return "追踪最热核心温度，对单核突发负载响应更快（仍带防抖保护）。"
         }
     }
 }
@@ -79,11 +79,11 @@ public enum ThermalSmoothingProfile: String, Codable, Sendable, Equatable, Hasha
     public var shortSummary: String {
         switch self {
         case .gentle:
-            return "12s 强平滑滤波 · 每步 ≤90 RPM 轻缓升降 · 日常安静不突跳"
+            return "温和缓慢响应 · 减少频繁变速，日常最安静"
         case .balanced:
-            return "6.5s 平滑滤波 · 每步 ≤160 RPM 顺滑升速 / 缓降 · 兼顾压温与静音（推荐）"
+            return "均衡线性响应 · 兼顾压温与安静（推荐）"
         case .responsive:
-            return "3.5s 轻平滑滤波 · 每步 ≤260 RPM 快速跟进升温 · 适合编译与高负载"
+            return "灵敏积极响应 · 温度升高迅速跟进，适合编译与高负载"
         }
     }
 
@@ -277,13 +277,13 @@ public enum SystemThermalPressure: String, Codable, Sendable, Equatable, Hashabl
     public var detailText: String {
         switch self {
         case .nominal:
-            return "系统热压力正常（Nominal），无热节流"
+            return "机身散热负荷正常，性能无限制"
         case .fair:
-            return "系统热压力轻度上升（Fair），风扇开始积极介入"
+            return "机身温度轻度上升，风扇开始温和介入"
         case .serious:
-            return "系统热压力偏高（Serious），散热全速介入"
+            return "机身散热负荷偏高，系统正全力排热"
         case .critical:
-            return "系统热压力触及临界阈值（Critical），已触发降频保护"
+            return "温度接近安全上限，系统已启动降频保护"
         }
     }
 

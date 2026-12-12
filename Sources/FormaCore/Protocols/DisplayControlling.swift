@@ -16,13 +16,13 @@ public enum VCPFeatureCode: UInt8, Codable, Sendable, Equatable, Hashable, CaseI
     public var displayName: String {
         switch self {
         case .brightness:
-            return "硬件背光亮度"
+            return "显示器硬件亮度"
         case .contrast:
             return "硬件对比度"
         case .inputSource:
-            return "视频输入源"
+            return "视频信号输入源"
         case .speakerVolume:
-            return "扬声器硬件音量"
+            return "显示器扬声器音量"
         case .audioMute:
             return "硬件静音控制"
         }
@@ -133,27 +133,27 @@ public enum DisplayOSDStyle: String, Codable, Sendable, Equatable, Hashable, Cas
     public var shortLabel: String {
         switch self {
         case .liquidGlassCapsule:
-            return "液态玻璃胶囊（默认）"
+            return "悬浮胶囊（默认）"
         case .classicCenteredHUD:
-            return "经典居中方框"
+            return "居中大图标"
         }
     }
 
     public var fullTitle: String {
         switch self {
         case .liquidGlassCapsule:
-            return "液态玻璃紧凑胶囊（默认）"
+            return "现代悬浮胶囊（默认）"
         case .classicCenteredHUD:
-            return "经典 macOS 居中方形浮层"
+            return "经典 macOS 居中弹窗"
         }
     }
 
     public var styleDescription: String {
         switch self {
         case .liquidGlassCapsule:
-            return "屏幕下沿极简液态玻璃胶囊，仅保留平滑渐变图标与液态连续进度条。"
+            return "屏幕下沿极简玻璃胶囊，呈现顺滑图标与连续进度条，外观贴近系统原生提示。"
         case .classicCenteredHUD:
-            return "经典 macOS 居中毛玻璃方框，大号图标搭配底部 20 格分段刻度条。"
+            return "经典 macOS 居中毛玻璃方块，大号图标搭配 20 格分段刻度条。"
         }
     }
 }

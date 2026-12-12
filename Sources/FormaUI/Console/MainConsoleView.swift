@@ -100,7 +100,7 @@ public struct MainConsoleView: View {
             .listStyle(.sidebar)
             .navigationSplitViewColumnWidth(min: 185, ideal: 210, max: 250)
         } detail: {
-            ScrollView {
+            ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 14) {
                     if let capabilities = appState.capabilities {
                         detailContent(for: appState.selectedConsoleSection ?? .overview, capabilities: capabilities)
@@ -113,15 +113,19 @@ public struct MainConsoleView: View {
                         .frame(maxWidth: .infinity, minHeight: 240)
                     }
                 }
+                .frame(maxWidth: 760, alignment: .leading)
                 .padding(20)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .containerRelativeFrame(.horizontal, alignment: .top)
             }
+            .scrollBounceBehavior(.basedOnSize)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         appState.reprobeDisplays()
                     } label: {
-                        Label("刷新体检与 DDC", systemImage: "arrow.clockwise")
+                        Label("刷新硬件状态", systemImage: "arrow.clockwise")
                     }
                     .disabled(appState.isProbing || appState.isReprobingDisplays)
                 }
@@ -173,42 +177,42 @@ public struct MainConsoleView: View {
     private func overviewDetail(capabilities: HardwareCapabilities) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             pageHeader(
-                title: "硬件能力总览",
-                subtitle: "实时探测本机硬件通道、权限就绪状态与模块运行概况。"
+                title: "硬件概览",
+                subtitle: "查看本机设备配置、系统授权状态与各模块运行概况。"
             )
 
-            detailCard(title: "主机基线", symbol: capabilities.hasBattery ? "laptopcomputer" : "macmini") {
+            detailCard(title: "本机配置", symbol: capabilities.hasBattery ? "laptopcomputer" : "macmini") {
                 infoRow("机型", capabilities.machineModel)
                 infoRow("芯片", capabilities.chipName)
-                infoRow("CPU 拓扑", capabilities.coreSummaryText)
-                infoRow("统一内存", capabilities.formattedMemory)
+                infoRow("CPU 核心", capabilities.coreSummaryText)
+                infoRow("内存", capabilities.formattedMemory)
                 infoRow("系统版本", capabilities.macOSVersion)
                 infoRow(
-                    "供电形态",
-                    capabilities.hasBattery ? "内置电池" : "桌面主机（无电池）"
+                    "供电方式",
+                    capabilities.hasBattery ? "内置电池" : "外接电源（桌面主机）"
                 )
             }
 
-            detailCard(title: "通道与权限", symbol: "stethoscope") {
+            detailCard(title: "硬件通道与权限", symbol: "stethoscope") {
                 infoRow(
-                    "AppleSMC",
-                    capabilities.smcEndpointDetected ? "在线" : "未探测到"
+                    "温度与风扇接口",
+                    capabilities.smcEndpointDetected ? "正常可用" : "未检测到"
                 )
-                infoRow("主动散热风扇", capabilities.fanStatusText)
+                infoRow("散热风扇", capabilities.fanStatusText)
                 infoRow(
-                    "外接显示器 DDC",
-                    capabilities.ddcServiceProxyDetected ? "通道在线（外接 \(capabilities.externalDisplays.count) 台）" : "未探测到"
+                    "外接屏硬件控制",
+                    capabilities.ddcServiceProxyDetected ? "已就绪（外接 \(capabilities.externalDisplays.count) 台）" : "未检测到"
                 )
                 infoRow(
                     "音频接口",
-                    "输出 \(capabilities.audioOutputCount) 路 · 输入 \(capabilities.audioInputCount) 路"
+                    "输出 \(capabilities.audioOutputCount) 个 · 输入 \(capabilities.audioInputCount) 个"
                 )
-                infoRow("辅助功能权限", capabilities.accessibilityGranted ? "已授权" : "未授权")
-                infoRow("特权温控助手", capabilities.helperStatus.displayName)
-                infoRow("当前采样模式", appState.samplingMode.displayName)
+                infoRow("辅助功能权限", capabilities.accessibilityGranted ? "已开启" : "未开启")
+                infoRow("后台调速服务", capabilities.helperStatus.displayName)
+                infoRow("当前功耗策略", appState.samplingMode.displayName)
             }
 
-            detailCard(title: "模块状态", symbol: "shippingbox") {
+            detailCard(title: "功能模块状态", symbol: "shippingbox") {
                 ForEach(appState.modules) { module in
                     HStack {
                         Label(module.displayName, systemImage: module.symbolName)
@@ -220,7 +224,7 @@ public struct MainConsoleView: View {
                             .lineLimit(1)
                         StatusPill(
                             module.state.badgeText,
-                            tone: module.state == .running ? .positive : (module.state == .degraded ? .warning : .neutral)
+                            tone: module.state == .degraded || module.state == .error ? .warning : .neutral
                         )
                     }
                     .padding(.vertical, 1.5)
@@ -242,15 +246,15 @@ public struct MainConsoleView: View {
         return VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .firstTextBaseline) {
                 pageHeader(
-                    title: "外接显示器 DDC/CI 控制与热键",
-                    subtitle: "默认 100% 纯硬件 DDC/CI 直通控制，不支持的硬件能力如实标注。"
+                    title: "显示器与快捷键",
+                    subtitle: "直接调节外接显示器硬件亮度、扬声器音量与输入源，硬件不支持的项目会自动隐藏。"
                 )
                 Spacer()
                 Button {
                     appState.reprobeDisplays()
                 } label: {
                     Label(
-                        appState.isReprobingDisplays ? "探测中…" : "重新实测 DDC 能力",
+                        appState.isReprobingDisplays ? "检测中…" : "重新检测显示器",
                         systemImage: "bolt.horizontal.circle"
                     )
                 }
@@ -270,14 +274,14 @@ public struct MainConsoleView: View {
             }
 
             // Card 1: Real Hardware Display Controls
-            detailCard(title: "外接显示器实时控制", symbol: "display") {
+            detailCard(title: "外接显示器控制", symbol: "display") {
                 if capabilities.externalDisplays.isEmpty {
-                    Text("当前未探测到外接显示器。")
+                    Text("当前未连接外接显示器。")
                         .foregroundStyle(.secondary)
                 } else {
                     if capabilities.externalDisplays.count > 1 {
                         Picker(
-                            "目标外接显示器",
+                            "选择显示器",
                             selection: Binding(
                                 get: { activeExternal?.id ?? capabilities.externalDisplays[0].id },
                                 set: { appState.selectedExternalDisplayID = $0 }
@@ -298,16 +302,15 @@ public struct MainConsoleView: View {
                             Text(display.name)
                                 .font(.title3.weight(.semibold))
                             if display.isMain {
-                                StatusPill("主显示器", tone: .positive)
+                                StatusPill("主屏", tone: .neutral)
                             }
-                            StatusPill("ID #\(display.id)", tone: .neutral)
                             Spacer()
                             if isSubZero {
                                 StatusPill("硬件 0% + 软件超暗", tone: .warning)
                             } else {
                                 StatusPill(
                                     mode.displayName,
-                                    tone: mode == .hardwareDDC ? .positive : (mode == .softwareGammaOverlay ? .warning : .neutral)
+                                    tone: mode == .softwareGammaOverlay ? .warning : .neutral
                                 )
                             }
                         }
@@ -322,23 +325,18 @@ public struct MainConsoleView: View {
 
                         Divider()
 
-                        // 1. Brightness (Pure Hardware DDC 0x10 by default, optional sub-zero software darkening)
+                        // 1. Brightness (Pure Hardware by default, optional sub-zero software darkening)
                         let brightness = activeSnapshot?.brightness ?? 1.0
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
                                 Label(
                                     mode == .hardwareDDC
-                                        ? (isSubZero ? "亮度（当前：硬件 0% + 软件超暗）" : "硬件背光亮度 (VCP 0x10)")
-                                        : "软件遮罩调光兜底（硬件不支持 0x10）",
+                                        ? (isSubZero ? "显示器亮度（当前已叠加软件超暗）" : "显示器亮度")
+                                        : "软件调暗兜底（显示器不支持硬件亮度）",
                                     systemImage: isSubZero ? "sun.min.fill" : "sun.max.fill"
                                 )
                                 .font(.subheadline.weight(.medium))
                                 Spacer()
-                                if let hwRaw = activeSnapshot?.hardwareBrightnessRaw, mode == .hardwareDDC {
-                                    Text("DDC 原始值 \(hwRaw)")
-                                        .font(.caption2.monospacedDigit())
-                                        .foregroundStyle(.secondary)
-                                }
                                 Text("\(Int((brightness * 100).rounded()))%")
                                     .font(.subheadline.weight(.semibold).monospacedDigit())
                             }
@@ -362,19 +360,26 @@ public struct MainConsoleView: View {
                             )
 
                             if mode == .hardwareDDC {
-                                Toggle(
-                                    isOn: Binding(
-                                        get: { appState.hotkeyConfiguration.allowSubZeroSoftwareDimming },
-                                        set: { appState.setAllowSubZeroSoftwareDimming($0) }
-                                    )
-                                ) {
+                                HStack(alignment: .center, spacing: 12) {
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text("允许低于硬件下限的软件超暗（视觉压暗）")
+                                        Text("允许低于 0% 后的超暗遮罩")
                                             .font(.caption.weight(.medium))
-                                        Text("硬件背光达 0% 后，仅通过软件遮罩降低观感亮度，非硬件背光继续下探；默认关闭以保持 100% 纯硬件 DDC 调光。")
+                                        Text("硬件背光降至最低后继续用柔和暗层压暗画面，不影响原生硬件调光（默认关闭）。")
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)
+                                            .fixedSize(horizontal: false, vertical: true)
                                     }
+                                    Spacer(minLength: 8)
+                                    Toggle(
+                                        "",
+                                        isOn: Binding(
+                                            get: { appState.hotkeyConfiguration.allowSubZeroSoftwareDimming },
+                                            set: { appState.setAllowSubZeroSoftwareDimming($0) }
+                                        )
+                                    )
+                                    .labelsHidden()
+                                    .toggleStyle(.switch)
+                                    .controlSize(.small)
                                 }
                                 .padding(.top, 2)
 
@@ -385,10 +390,10 @@ public struct MainConsoleView: View {
 
                                     VStack(alignment: .leading, spacing: 5) {
                                         HStack {
-                                            Text("超暗最低保留可视度")
+                                            Text("超暗最低保留亮度")
                                                 .font(.caption.weight(.medium))
                                             Spacer()
-                                            Text("保留 \(minVisPercent)%（最高遮罩压暗 \(maxDarkenPercent)%）")
+                                            Text("保留 \(minVisPercent)%（最多压暗 \(maxDarkenPercent)%）")
                                                 .font(.caption.monospacedDigit())
                                                 .foregroundStyle(.secondary)
                                         }
@@ -415,7 +420,7 @@ public struct MainConsoleView: View {
                                                 .foregroundStyle(.secondary)
                                         }
 
-                                        Text("说明：遮罩方式下系统鼠标指针保持原亮度，便于暗处定位界面与按钮。")
+                                        Text("说明：开启超暗遮罩时鼠标指针会保持正常亮度，方便夜间定位。")
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)
                                     }
@@ -427,17 +432,14 @@ public struct MainConsoleView: View {
 
                         Divider()
 
-                        // 2. Pure Hardware Speaker Volume (0x62) & Hardware Mute (0x8D)
+                        // 2. Hardware Speaker Volume & Mute
                         if activeSnapshot?.supportsHardwareVolume == true {
                             let volume = activeSnapshot?.volume ?? 0.5
                             let isMuted = activeSnapshot?.isMuted ?? false
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack {
-                                    Label("显示器硬件音量 (VCP 0x62)", systemImage: "speaker.wave.2.fill")
+                                    Label("显示器扬声器音量", systemImage: "speaker.wave.2.fill")
                                         .font(.subheadline.weight(.medium))
-                                    if let muteNote = activeSnapshot?.muteStrategyNote {
-                                        StatusPill(muteNote, tone: .neutral)
-                                    }
                                     Spacer()
                                     Button(isMuted ? "取消静音" : "静音") {
                                         appState.toggleDisplayMute(for: display.id)
@@ -466,23 +468,23 @@ public struct MainConsoleView: View {
                                     }
                                 )
                                 if activeSnapshot?.supportsHardwareMuteCode == true {
-                                    Text("纯硬件直通：拖至 0% 时同步触发 VCP 0x8D=1 彻底静音，上调时同步恢复 0x8D=2。")
+                                    Text("拖至 0% 时同步关闭显示器音频输出，调高音量时自动恢复声音。")
                                         .font(.caption2)
                                         .foregroundStyle(.secondary)
                                 }
                             }
                         } else {
                             HStack {
-                                Label("显示器硬件音量 (VCP 0x62)", systemImage: "speaker.slash")
+                                Label("显示器扬声器音量", systemImage: "speaker.slash")
                                     .foregroundStyle(.secondary)
                                 Spacer()
-                                StatusPill("不支持硬件音量（由系统音频管理）", tone: .neutral)
+                                StatusPill("由系统管理或硬件不支持", tone: .neutral)
                             }
                         }
 
                         Divider()
 
-                        // 4. Input Source (0x60) with 2-step safe switch
+                        // 3. Input Source Switch
                         if activeSnapshot?.supportsInputSourceSwitch == true {
                             let currentInputText = activeSnapshot?.inputSource.map {
                                 DisplayInputSourcePreset.label(for: $0)
@@ -490,7 +492,7 @@ public struct MainConsoleView: View {
 
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack {
-                                    Label("视频输入源切换 (VCP 0x60)", systemImage: "cable.connector.horizontal")
+                                    Label("视频信号输入源", systemImage: "cable.connector.horizontal")
                                         .font(.subheadline.weight(.medium))
                                     Spacer()
                                     Text("当前：\(currentInputText)")
@@ -513,248 +515,138 @@ public struct MainConsoleView: View {
                                     .labelsHidden()
                                     .frame(maxWidth: 240)
 
-                                    Button("确认切换输入源") {
+                                    Button("切换输入源") {
                                         appState.confirmSwitchInputSource(for: display.id)
                                     }
                                     .buttonStyle(.bordered)
                                 }
 
-                                Text("提示：若切往未接信号的接口，显示器将无信号黑屏，届时需用显示器物理按键切回当前端口。")
+                                Text("提示：切往未连接信号线的端口会导致屏幕黑屏无信号，届时需用显示器实体按键切回。")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                             }
                         } else {
                             HStack {
-                                Label("视频输入源切换 (VCP 0x60)", systemImage: "cable.connector.horizontal")
+                                Label("视频信号输入源", systemImage: "cable.connector.horizontal")
                                     .foregroundStyle(.secondary)
                                 Spacer()
-                                StatusPill("显示器固件不支持", tone: .neutral)
+                                StatusPill("当前显示器不支持软件切换", tone: .neutral)
                             }
                         }
                     }
                 }
             }
 
-            // Card 2: Probed VCP Matrix
-            detailCard(title: "实测 DDC/CI VCP 能力明细", symbol: "cable.connector") {
-                infoRow(
-                    "DCPAVServiceProxy 硬件节点",
-                    capabilities.ddcServiceProxyDetected ? "在线" : "未探测到"
-                )
-                if let snap = activeSnapshot {
-                    infoRow(
-                        "当前屏幕 IOAVService 绑定",
-                        snap.ddcServiceMatched ? "已绑定硬件 I2C 通道" : "未绑定（软件降级）"
-                    )
-                    Divider()
-
-                    let visibleEntries = snap.vcpCapabilities.filter { $0.code != .contrast }
-                    if visibleEntries.isEmpty {
-                        Text("尚未生成 VCP 探测记录，请点击右上角「重新实测 DDC 能力」。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(visibleEntries) { entry in
-                            HStack(spacing: 10) {
-                                Text(entry.code.hexText)
-                                    .font(.caption.weight(.semibold).monospaced())
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
-
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(entry.code.displayName)
-                                        .font(.subheadline.weight(.medium))
-                                    Text(entry.note)
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
-
-                                Spacer()
-
-                                Text(entry.formattedValueText)
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-
-                                StatusPill(
-                                    entry.isSupported ? "硬件支持" : "不支持",
-                                    tone: entry.isSupported ? .positive : .neutral
-                                )
-                            }
-                            .padding(.vertical, 3)
-                        }
-                    }
-                } else {
-                    Text("当前无外接显示器能力快照。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            // Card 3: Native Keyboard Media Key Takeover & Live Diagnostics
-            detailCard(title: "键盘亮度 / 音量快捷键接管与实时诊断", symbol: "keyboard") {
-                // Real-time EventTap, Bundle Path, Code Signature & Permission Status Rows
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text("EventTap 真实挂载状态")
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text(hkStatus.statusSummary)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.trailing)
-                        StatusPill(
-                            hkStatus.isAnyHookActive ? "已激活" : "未激活",
-                            tone: hkStatus.isAnyHookActive ? .positive : .warning
-                        )
-                    }
-
-                    if !hkStatus.bundlePath.isEmpty {
-                        HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            Text("当前运行程序路径")
+            // Card 2: Keyboard Media Key Takeover (Clean User Preferences First)
+            detailCard(title: "键盘亮度与音量键接管", symbol: "keyboard") {
+                if !hkStatus.accessibilityGranted {
+                    HStack(spacing: 10) {
+                        Image(systemName: "exclamationmark.shield.fill")
+                            .foregroundStyle(.orange)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("需要「辅助功能」权限以接管键盘按键")
+                                .font(.caption.weight(.semibold))
+                            Text("授权后即可直接用键盘功能键平滑调节外接屏幕亮度与音量。")
+                                .font(.caption2)
                                 .foregroundStyle(.secondary)
-                            Spacer(minLength: 12)
-                            Text(hkStatus.bundlePath)
-                                .font(.caption.monospaced())
-                                .foregroundStyle(.primary)
-                                .textSelection(.enabled)
-                                .multilineTextAlignment(.trailing)
                         }
-                    }
-
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("当前代码签名状态")
-                            .foregroundStyle(.secondary)
-                        Spacer(minLength: 12)
-                        Text(hkStatus.codeSignatureSummary)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.trailing)
-                        StatusPill(
-                            hkStatus.isAdHocSigned ? "临时签名" : "固定证书",
-                            tone: hkStatus.isAdHocSigned ? .warning : .positive
-                        )
-                    }
-
-                    HStack(alignment: .center, spacing: 8) {
-                        Text("系统权限检测")
-                            .foregroundStyle(.secondary)
                         Spacer()
-                        StatusPill(
-                            hkStatus.accessibilityGranted ? "辅助功能：已授" : "辅助功能：未授",
-                            tone: hkStatus.accessibilityGranted ? .positive : .warning
-                        )
-                    }
-
-                    HStack(spacing: 8) {
-                        if !hkStatus.accessibilityGranted {
-                            Button("请求辅助功能授权") {
-                                appState.requestAccessibilityPermissionOnly()
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
+                        Button("请求授权") {
+                            appState.requestAccessibilityPermissionOnly()
                         }
-
-                        Button("打开系统设置") {
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        Button("打开设置") {
                             appState.openAccessibilitySettings()
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-
-                        Button("定位 FORMA.app") {
-                            appState.revealCurrentAppInFinder()
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-
-                        Spacer()
-
-                        Button("重检权限") {
-                            appState.refreshCapabilities()
-                        }
                         .controlSize(.small)
                     }
-                    .padding(.vertical, 2)
+                    .padding(10)
+                    .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
 
-                    HStack(alignment: .firstTextBaseline) {
-                        Text("最近捕获按键读数")
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text(hkStatus.lastCapturedKey ?? "尚未收到按键（按下亮度/音量键可在此实时验证）")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(hkStatus.lastCapturedKey != nil ? .primary : .secondary)
-                        if hkStatus.capturedCount > 0 {
-                            StatusPill("累计 \(hkStatus.capturedCount) 次", tone: .positive)
-                        }
-                    }
-
-                    HStack(spacing: 6) {
-                        Image(systemName: "info.circle")
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("接管键盘亮度调节键")
+                            .font(.subheadline.weight(.medium))
+                        Text("支持 Apple 功能键与常见外接键盘亮度键；默认每格 5%，按住 Shift + Option 可微调 1%。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        Text("如同时运行 MonitorControl、BetterDisplay 等其他亮度工具，请先退出以免抢占系统热键。")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(.top, 2)
+                    Spacer(minLength: 8)
+                    Toggle(
+                        "",
+                        isOn: Binding(
+                            get: { appState.hotkeyConfiguration.interceptBrightnessKeys },
+                            set: { appState.setInterceptBrightnessKeys($0) }
+                        )
+                    )
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .disabled(!hkStatus.accessibilityGranted)
                 }
 
                 Divider()
 
-                Toggle(
-                    isOn: Binding(
-                        get: { appState.hotkeyConfiguration.interceptBrightnessKeys },
-                        set: { appState.setInterceptBrightnessKeys($0) }
-                    )
-                ) {
+                HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("接管键盘亮度键（兼容 Apple F1/F2、F14/F15 及外接键盘 HID 亮度键）")
-                            .font(.subheadline.weight(.medium))
-                        Text("常规步进 5%（20 格），按住 Shift + Option 支持 1% 细腻微调。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .disabled(!hkStatus.accessibilityGranted)
-
-                Toggle(
-                    isOn: Binding(
-                        get: { appState.hotkeyConfiguration.interceptVolumeKeys },
-                        set: { appState.setInterceptVolumeKeys($0) }
-                    )
-                ) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("智能接管外接屏音量键（仅当系统默认音频输出为该显示器时自动生效）")
+                        Text("自动接管外接显示器音量键")
                             .font(.subheadline.weight(.medium))
                         Text(
                             anyVolumeSupported
-                                ? "默认输出切到该显示器（HDMI / DP）时自动驱动硬件音量与静音；切回蓝牙音箱、耳机或内置扬声器时自动放行给系统控制。"
-                                : "当前外接显示器不支持 DDC 0x62 硬件音量，音量键保持由系统音频管理。"
+                                ? "当默认音频输出切到该显示器时自动控制显示器音量；切回蓝牙音箱、耳机或内置扬声器时自动交还系统。"
+                                : "当前外接显示器不支持硬件音量调节，音量键保持由系统音频管理。"
                         )
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     }
+                    Spacer(minLength: 8)
+                    Toggle(
+                        "",
+                        isOn: Binding(
+                            get: { appState.hotkeyConfiguration.interceptVolumeKeys },
+                            set: { appState.setInterceptVolumeKeys($0) }
+                        )
+                    )
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .disabled(!hkStatus.accessibilityGranted || !anyVolumeSupported)
                 }
-                .disabled(!hkStatus.accessibilityGranted || !anyVolumeSupported)
+
+                HStack(spacing: 6) {
+                    Image(systemName: "info.circle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text("若同时运行 MonitorControl、BetterDisplay 等亮度调节工具，建议仅保留一个以免快捷键冲突。")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.top, 2)
             }
 
-            // Card 4: Clean Desktop OSD Appearance Settings (Default Locked to Style 1 Liquid Glass Capsule)
-            detailCard(title: "桌面 OSD 外观样式", symbol: "sparkles.rectangle.stack") {
+            // Card 3: Screen OSD Appearance
+            detailCard(title: "屏幕调节提示样式", symbol: "sparkles.rectangle.stack") {
                 HStack(spacing: 12) {
                     Picker(
-                        "OSD 样式",
+                        "提示样式",
                         selection: Binding(
                             get: { appState.hotkeyConfiguration.osdStyle },
                             set: { appState.setOSDStyle($0) }
                         )
                     ) {
                         ForEach(DisplayOSDStyle.allCases) { style in
-                            Text(style.fullTitle).tag(style)
+                            Text(style.shortLabel).tag(style)
                         }
                     }
                     .pickerStyle(.segmented)
+                    .labelsHidden()
 
-                    Button("测试弹出 OSD") {
+                    Button("预览提示") {
                         appState.triggerOSDPreview()
                     }
                     .buttonStyle(.bordered)
@@ -764,6 +656,77 @@ public struct MainConsoleView: View {
                 Text(appState.hotkeyConfiguration.osdStyle.styleDescription)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+
+            // Card 4: Collapsed Hardware & Hotkey Diagnostics (For Troubleshooting Only)
+            detailCard(title: "高级诊断与技术信息", symbol: "wrench.and.screwdriver") {
+                DisclosureGroup("展开硬件通道与按键监听详情（排查问题时查看）", isExpanded: $appState.isDisplayDiagnosticsExpanded) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        infoRow("按键接管服务", hkStatus.statusSummary)
+                        if !hkStatus.bundlePath.isEmpty {
+                            infoRow("运行程序路径", hkStatus.bundlePath)
+                        }
+                        infoRow("应用签名状态", hkStatus.codeSignatureSummary)
+                        infoRow("辅助功能授权", hkStatus.accessibilityGranted ? "已授权" : "未授权")
+                        infoRow("最近捕获按键", hkStatus.lastCapturedKey ?? "尚未捕获（按亮度/音量键可实时测试）")
+
+                        HStack(spacing: 8) {
+                            Button("定位 FORMA.app") {
+                                appState.revealCurrentAppInFinder()
+                            }
+                            .controlSize(.small)
+                            Button("重新检测权限") {
+                                appState.refreshCapabilities()
+                            }
+                            .controlSize(.small)
+                        }
+
+                        Divider()
+
+                        infoRow(
+                            "DCPAVServiceProxy 硬件节点",
+                            capabilities.ddcServiceProxyDetected ? "在线" : "未探测到"
+                        )
+                        if let snap = activeSnapshot {
+                            infoRow(
+                                "IOAVService 通道绑定",
+                                snap.ddcServiceMatched ? "已绑定硬件通道" : "未绑定（软件模式）"
+                            )
+                            let visibleEntries = snap.vcpCapabilities.filter { $0.code != .contrast }
+                            ForEach(visibleEntries) { entry in
+                                HStack(spacing: 10) {
+                                    Text(entry.code.hexText)
+                                        .font(.caption.weight(.semibold).monospaced())
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
+
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(entry.code.displayName)
+                                            .font(.caption.weight(.medium))
+                                        Text(entry.note)
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+
+                                    Spacer()
+
+                                    Text(entry.formattedValueText)
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+
+                                    StatusPill(
+                                        entry.isSupported ? "支持" : "不支持",
+                                        tone: .neutral
+                                    )
+                                }
+                                .padding(.vertical, 2)
+                            }
+                        }
+                    }
+                    .padding(.top, 8)
+                }
+                .font(.caption.weight(.medium))
             }
         }
     }
@@ -844,21 +807,21 @@ public struct MainConsoleView: View {
             HStack(alignment: .firstTextBaseline) {
                 pageHeader(
                     title: isConfirmedFanless ? "温控监测" : "温控与风扇",
-                    subtitle: "AppleSMC + IOHID 实时监测与 SMAppService 特权 XPC 闭环曲线控速；主进程零 SMC 写入，退出或断连 100% 自动回退原生温控。"
+                    subtitle: "实时监测各部件温度并按安全曲线调节风扇转速；退出或异常时自动交还系统控制。"
                 )
                 Spacer()
                 Button {
                     appState.refreshThermalSnapshot()
                 } label: {
-                    Label("立即刷新读数", systemImage: "arrow.clockwise")
+                    Label("刷新读数", systemImage: "arrow.clockwise")
                 }
                 .disabled(!appState.hasThermalController)
             }
 
             // Card 1: Thermal Pressure & Mode Status
-            detailCard(title: "系统热压力与温控状态", symbol: "thermometer.medium") {
+            detailCard(title: "系统散热与温控状态", symbol: "thermometer.medium") {
                 HStack(alignment: .firstTextBaseline) {
-                    Text("系统热压力（ProcessInfo）")
+                    Text("系统散热负荷")
                         .foregroundStyle(.secondary)
                     Spacer()
                     Text(snap.thermalPressure.detailText)
@@ -866,42 +829,42 @@ public struct MainConsoleView: View {
                         .foregroundStyle(.secondary)
                     StatusPill(
                         snap.thermalPressure.displayName,
-                        tone: snap.thermalPressure.isElevated ? .warning : .positive
+                        tone: snap.thermalPressure.isElevated ? .warning : .neutral
                     )
                 }
 
                 infoRow(
                     "当前温控模式",
                     snap.mode == .systemAuto
-                        ? "\(appState.displayTitle(for: snap.mode))（主进程零 SMC 写入）"
-                        : "\(appState.displayTitle(for: snap.mode))（SMAppService 特权守护进程闭环执行中）"
+                        ? "\(appState.displayTitle(for: snap.mode))（不干预风扇）"
+                        : "\(appState.displayTitle(for: snap.mode))（后台安全保护中）"
                 )
-                infoRow("当前采样策略", "\(appState.samplingMode.displayName)（窗口关闭且处于自动温控时立即恢复 0 轮询）")
+                infoRow("后台刷新策略", "\(appState.samplingMode.displayName)")
                 infoRow(
-                    "传感器数据通道",
-                    "SMC \(snap.smcConnected ? "在线" : "受限降级") · IOHID 探头 \(snap.iohidSensorCount) 路 · 有效汇总 \(snap.sensors.count) 路"
+                    "温度传感通道",
+                    "主板接口 \(snap.smcConnected ? "在线" : "受限") · 系统探头 \(snap.iohidSensorCount) 路 · 有效 \(snap.sensors.count) 路"
                 )
                 if let cpuAvg = snap.coreAverageCelsius(in: .cpu) {
-                    let smoothedPart = snap.smoothedDrivingCelsius.map { String(format: " · 平滑驱动 %.1f°C", $0) } ?? ""
+                    let smoothedPart = snap.smoothedDrivingCelsius.map { String(format: " · 平滑参考 %.1f°C", $0) } ?? ""
                     infoRow(
-                        "CPU 核心平均温度（控速基准）",
+                        "CPU 参考温度",
                         String(format: "%.1f°C%@（%@ / %@）", cpuAvg, smoothedPart, appState.thermalTemperatureAggregation.shortLabel, appState.thermalSmoothingProfile.displayName)
                     )
                 }
                 if let peak = overallPeakSensor {
                     infoRow(
-                        "当前全机瞬时最高热点（安全红线监测）",
+                        "全机当前最高温度",
                         String(format: "%@ · %.1f°C", peak.label, peak.celsius)
                     )
                 }
             }
 
             // Card 2: Real Hardware Fan Telemetry & Safe Bounds Gauge
-            detailCard(title: "主动散热风扇仪表与安全极值", symbol: "fan.fill") {
+            detailCard(title: "风扇转速与安全范围", symbol: "fan.fill") {
                 if isConfirmedFanless {
                     HStack(spacing: 8) {
-                        StatusPill("无风扇架构", tone: .neutral)
-                        Text("当前机型经硬件实测为无主动风扇被动散热设计（FNum = 0），风扇转速仪表已自动隐藏。")
+                        StatusPill("无风扇机型", tone: .neutral)
+                        Text("当前设备为无主动风扇散热设计，风扇调速功能已自动隐藏。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -909,15 +872,15 @@ public struct MainConsoleView: View {
                     let hasKnownActiveFanCount = (capabilities.fanCount ?? 0) > 0
                     HStack(spacing: 8) {
                         StatusPill(
-                            snap.smcConnected ? (hasKnownActiveFanCount ? "极值缺失" : "待采样") : "SMC 受限",
+                            snap.smcConnected ? (hasKnownActiveFanCount ? "读取异常" : "待刷新") : "只读模式",
                             tone: snap.smcConnected && !hasKnownActiveFanCount ? .neutral : .warning
                         )
                         Text(
                             snap.smcConnected
                                 ? (hasKnownActiveFanCount
-                                    ? "硬件报告存在主动风扇，但未能读取完整有效安全极值（F0Ac / F0Mn / F0Mx），已按真实原则跳过展示，绝不硬编码模拟极值。"
-                                    : "正在读取风扇硬件极值与实时转速…")
-                                : "当前运行环境无法打开 AppleSMC 读取风扇计数与转速（仅启用 IOHID 降级温度只读，请通过正式 FORMA.app 运行）。"
+                                    ? "检测到主动风扇但暂未读出有效安全转速范围，已跳过展示。"
+                                    : "正在读取风扇转速与安全范围…")
+                                : "当前运行环境仅可读取温度，请通过正式 /Applications/FORMA.app 运行。"
                         )
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -927,9 +890,9 @@ public struct MainConsoleView: View {
                         let ratioPct = Int((fan.utilizationRatio * 100).rounded())
                         VStack(alignment: .leading, spacing: 8) {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Text(snap.fans.count == 1 ? "主散热风扇 (Fan #0)" : "散热风扇 #\(fan.index + 1) (Fan #\(fan.index))")
+                                Text(snap.fans.count == 1 ? "主散热风扇" : "散热风扇 #\(fan.index + 1)")
                                     .font(.subheadline.weight(.semibold))
-                                StatusPill(appState.displayTitle(for: snap.mode), tone: .positive)
+                                StatusPill(appState.displayTitle(for: snap.mode), tone: .neutral)
                                 if let target = fan.targetRPM {
                                     Text("目标 \(target) RPM")
                                         .font(.caption.monospacedDigit())
@@ -946,11 +909,11 @@ public struct MainConsoleView: View {
                             ProgressView(value: fan.utilizationRatio)
 
                             HStack {
-                                Text("硬件最低安全死线 F\(fan.index)Mn：\(fan.minimumSafeRPM) RPM（严禁低于此值或停转）")
+                                Text("最低安全转速：\(fan.minimumSafeRPM) RPM（不会停转）")
                                     .font(.caption2.monospacedDigit())
                                     .foregroundStyle(.secondary)
                                 Spacer()
-                                Text("硬件最高转速 F\(fan.index)Mx：\(fan.maximumSafeRPM) RPM")
+                                Text("硬件最高转速：\(fan.maximumSafeRPM) RPM")
                                     .font(.caption2.monospacedDigit())
                                     .foregroundStyle(.secondary)
                             }
@@ -961,14 +924,14 @@ public struct MainConsoleView: View {
                 }
             }
 
-            // Card 2B: Privileged Helper Registration + Multi-Point Visual Curve Editor (THRM-005C)
+            // Card 2B: Privileged Helper Registration + Multi-Point Visual Curve Editor
             ThermalControlAndCurveSectionView(
                 appState: appState,
                 isConfirmedFanless: isConfirmedFanless
             )
 
-            // Card 3: Grouped Real Temperature Sensors (Single-Pass All 5 Categories)
-            detailCard(title: "实测有效温度传感器分组明细（过滤 <= 5°C / >= 125°C 与静态校准项）", symbol: "sensor.tag.radiowaves.forward") {
+            // Card 3: Grouped Real Temperature Sensors
+            detailCard(title: "各部位温度详情", symbol: "sensor.tag.radiowaves.forward") {
                 if categoryBuckets.isEmpty {
                     Text("暂未采集到有效温度传感器读数。")
                         .font(.subheadline)
@@ -1061,19 +1024,19 @@ public struct MainConsoleView: View {
         return VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .firstTextBaseline) {
                 pageHeader(
-                    title: "音频设备、HDMI 硬件联动与单应用混音",
-                    subtitle: "全程 CoreAudio 事件驱动零轮询；HDMI 外接屏优先联动 DDC 0x62/0x8D，单应用保持 100% 时零挂载零损耗。"
+                    title: "音频与单应用音量",
+                    subtitle: "切换音频输出后自动同步键盘音量控制；未单独调音的应用保持系统原声直通，无额外资源占用。"
                 )
                 Spacer()
                 Button {
                     appState.refreshCapabilities()
                 } label: {
-                    Label("刷新音频拓扑", systemImage: "arrow.clockwise")
+                    Label("刷新设备", systemImage: "arrow.clockwise")
                 }
                 .disabled(appState.isProbing)
             }
 
-            // General Audio Operation Error Banner (separate from CATap signal/permission banner)
+            // General Audio Operation Error Banner (separate from signal/permission banner)
             if let errorMsg = appState.audioErrorMessage {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.circle.fill")
@@ -1097,11 +1060,12 @@ public struct MainConsoleView: View {
                         Image(systemName: "waveform.badge.exclamationmark")
                             .foregroundStyle(.orange)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("单应用分流信号 / 权限提示")
+                            Text("单应用调音状态提示")
                                 .font(.subheadline.weight(.semibold))
                             Text(warningReason)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer()
                         Button("忽略") {
@@ -1111,7 +1075,7 @@ public struct MainConsoleView: View {
                     }
 
                     HStack(spacing: 10) {
-                        Button("卸载分流恢复原声") {
+                        Button("恢复原声直通") {
                             appState.resetAllAppChannels()
                         }
                         .buttonStyle(.borderedProminent)
@@ -1130,9 +1094,9 @@ public struct MainConsoleView: View {
             }
 
             // Card 1: Output Devices & Seamless HDMI DDC Unification
-            detailCard(title: "输出设备与快速切换（\(audioSnap.outputDevices.count)）", symbol: "speaker.wave.2.fill") {
+            detailCard(title: "音频输出设备（\(audioSnap.outputDevices.count)）", symbol: "speaker.wave.2.fill") {
                 if audioSnap.outputDevices.isEmpty {
-                    Text("当前未探测到可用音频输出设备。")
+                    Text("当前未检测到可用音频输出设备。")
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(audioSnap.outputDevices) { device in
@@ -1147,19 +1111,18 @@ public struct MainConsoleView: View {
                                         Text(device.name)
                                             .font(.subheadline.weight(.semibold))
                                         if device.isDefault {
-                                            StatusPill("当前默认输出", tone: .positive)
+                                            StatusPill("当前使用", tone: .positive)
                                         }
                                         StatusPill(
                                             device.volumeControl.badgeText,
-                                            tone: device.volumeControl.isControllable ? .positive : .warning
+                                            tone: device.volumeControl.isControllable ? .neutral : .warning
                                         )
                                     }
                                     Text(
                                         "\(device.transport.displayName)"
                                         + (device.formattedSampleRate.map { " · \($0)" } ?? "")
-                                        + " · UID: \(device.uid)"
                                     )
-                                    .font(.caption2.monospaced())
+                                    .font(.caption2.monospacedDigit())
                                     .foregroundStyle(.secondary)
                                 }
 
@@ -1230,21 +1193,23 @@ public struct MainConsoleView: View {
                         )
                     }
 
-                    Text("切端纪律：仅切换默认输出端，绝不扰动输入设备或强改硬件采样率；切入未存记忆值的 HDMI 显示器时严格只读同步。")
+                    Text("切换设备时不会改动麦克风输入或系统采样率；首次切入外接显示器会自动同步显示器当前音量。")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
-            // Card 2: Native CATapDescription Per-App Mixer
-            detailCard(title: "正在发声的应用 · 单应用独立混音台（CATapDescription）", symbol: "slider.vertical.3") {
+            // Card 2: Native Per-App Mixer
+            detailCard(title: "正在发声的应用 · 独立音量", symbol: "slider.vertical.3") {
                 HStack {
-                    Text("保持 100% 且未静音时零挂载（0 额外 CPU 与延迟）；拉低音量或点击静音时按需挂载私有聚合分流。")
+                    Text("应用保持 100% 且未静音时走系统原声直通，无额外性能占用；调低音量或静音时自动启用独立音量调节。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     if audioSnap.activeTapCount > 0 {
-                        Button("全部恢复 100%（卸载 \(audioSnap.activeTapCount) 路分流）") {
+                        Button("全部恢复 100%（\(audioSnap.activeTapCount) 个应用）") {
                             appState.resetAllAppChannels()
                         }
                         .buttonStyle(.bordered)
@@ -1253,7 +1218,7 @@ public struct MainConsoleView: View {
                 }
 
                 if audioSnap.appChannels.isEmpty {
-                    Text("当前没有正在输出音频的应用。播放音乐或网页视频后将在此实时显现。")
+                    Text("当前没有正在发声的应用；开始播放音乐或视频后会实时显示在这里。")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .padding(.vertical, 6)
@@ -1274,19 +1239,13 @@ public struct MainConsoleView: View {
                                         .frame(width: 22, height: 22)
                                 }
 
-                                VStack(alignment: .leading, spacing: 1) {
-                                    HStack(spacing: 6) {
-                                        Text(channel.name)
-                                            .font(.subheadline.weight(.semibold))
-                                        StatusPill(
-                                            channel.isTapMounted ? "CATap 分流中" : "原生直通 · 0 开销",
-                                            tone: channel.isTapMounted ? .positive : .neutral
-                                        )
-                                    }
-                                    Text("PID \(channel.pid)" + (channel.bundleID.map { " · \($0)" } ?? ""))
-                                        .font(.caption2.monospaced())
-                                        .foregroundStyle(.secondary)
-                                }
+                                Text(channel.name)
+                                    .font(.subheadline.weight(.semibold))
+
+                                StatusPill(
+                                    channel.isTapMounted ? "独立调音中" : "原声直通",
+                                    tone: channel.isTapMounted ? .positive : .neutral
+                                )
 
                                 Spacer()
 
@@ -1337,11 +1296,11 @@ public struct MainConsoleView: View {
             }
 
             // Card 3: Input Devices (Dynamic 0-Input Adaptation)
-            detailCard(title: "音频输入设备", symbol: audioSnap.inputDevices.isEmpty ? "mic.slash" : "mic.fill") {
+            detailCard(title: "麦克风与音频输入", symbol: audioSnap.inputDevices.isEmpty ? "mic.slash" : "mic.fill") {
                 if audioSnap.inputDevices.isEmpty {
                     HStack(spacing: 8) {
-                        StatusPill("0 路输入", tone: .neutral)
-                        Text("当前未检测到麦克风或音频输入设备，输入增益与静音滑块已自动隐藏；接入 USB 麦克风或耳麦后将自动显现。")
+                        StatusPill("无输入设备", tone: .neutral)
+                        Text("当前未连接麦克风或音频输入设备；接入后会自动显示输入音量控制。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -1352,7 +1311,7 @@ public struct MainConsoleView: View {
                                 Text(inputDev.name)
                                     .font(.subheadline.weight(.semibold))
                                 if inputDev.isDefault {
-                                    StatusPill("默认输入", tone: .positive)
+                                    StatusPill("默认输入", tone: .neutral)
                                 }
                                 Spacer()
                                 if !inputDev.isDefault {
@@ -1410,24 +1369,31 @@ public struct MainConsoleView: View {
             }
 
             // Card 4: Per-Device Volume Memory Management
-            detailCard(title: "每设备专属音量记忆", symbol: "externaldrive.badge.checkmark") {
-                Toggle(
-                    isOn: Binding(
-                        get: { audioSnap.isVolumeMemoryEnabled },
-                        set: { appState.setAudioVolumeMemoryEnabled($0) }
-                    )
-                ) {
+            detailCard(title: "按设备独立记忆音量", symbol: "externaldrive.badge.checkmark") {
+                HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("切换或重连输出设备时自动恢复该设备上次记忆音量")
+                        Text("切换输出设备时自动恢复上次音量")
                             .font(.subheadline.weight(.medium))
-                        Text("按设备唯一 UID 隔离存储；切入未存过记忆值的 HDMI 外接屏时仅做只读同步，零多余 DDC 写入。")
+                        Text("每个音箱和耳机分别记忆上次音量；首次切到外接显示器时仅读取显示器当前音量。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                    Spacer(minLength: 8)
+                    Toggle(
+                        "",
+                        isOn: Binding(
+                            get: { audioSnap.isVolumeMemoryEnabled },
+                            set: { appState.setAudioVolumeMemoryEnabled($0) }
+                        )
+                    )
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
                 }
 
                 if rememberedEntries.isEmpty {
-                    Text("暂未记录设备专属音量（调节任一输出设备音量后将自动按 UID 记忆）。")
+                    Text("暂未记录设备音量，调节任意输出设备的音量后会自动保存。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .padding(.top, 4)
@@ -1436,15 +1402,8 @@ public struct MainConsoleView: View {
                     ForEach(rememberedEntries, id: \.key) { uid, savedVol in
                         let matchedName = audioSnap.outputDevices.first(where: { $0.uid == uid })?.name ?? uid
                         HStack(spacing: 10) {
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(matchedName)
-                                    .font(.caption.weight(.semibold))
-                                if matchedName != uid {
-                                    Text(uid)
-                                        .font(.caption2.monospaced())
-                                        .foregroundStyle(.tertiary)
-                                }
-                            }
+                            Text(matchedName)
+                                .font(.caption.weight(.semibold))
                             Spacer()
                             Text("\(Int((savedVol * 100).rounded()))%")
                                 .font(.caption.weight(.semibold).monospacedDigit())
@@ -1457,7 +1416,7 @@ public struct MainConsoleView: View {
 
                     HStack {
                         Spacer()
-                        Button("清空全部音量记忆") {
+                        Button("清空全部记忆音量") {
                             appState.clearAllRememberedAudioVolumes()
                         }
                         .controlSize(.small)
@@ -1465,32 +1424,33 @@ public struct MainConsoleView: View {
                 }
             }
 
-            // Card 5: System Audio Capture Permission Diagnostics
-            detailCard(title: "系统音频捕获权限体检（NSAudioCaptureUsageDescription）", symbol: "waveform.badge.magnifyingglass") {
+            // Card 5: System Audio Capture Permission
+            detailCard(title: "单应用调音权限", symbol: "waveform.badge.magnifyingglass") {
                 HStack(alignment: .firstTextBaseline) {
-                    Text("单应用混音授权状态")
+                    Text("系统授权状态")
                         .foregroundStyle(.secondary)
                     Spacer()
                     StatusPill(
                         audioSnap.capturePermissionState.badgeText,
                         tone: audioSnap.capturePermissionState.isWarning
                             ? .warning
-                            : (audioSnap.capturePermissionState == .activeConfirmed ? .positive : .neutral)
+                            : .neutral
                     )
                 }
 
                 if case .probeTriggeredAwaitingPlayback = audioSnap.capturePermissionState {
-                    Text("已触发系统权限检查（非静音短探针），当前无活跃非零音频流；请在播放音频后拉低单个应用音量确认生效。")
+                    Text("已发起系统授权检查；播放声音后试着调低任意应用音量即可确认生效。")
                         .font(.caption)
                         .foregroundStyle(Color.accentColor)
                 }
 
-                Text("说明：启动与枚举发声应用绝不弹窗；仅首次拉低单应用音量、静音或点击下方测试按钮时触发系统授权（位于「隐私与安全性 → 录屏与系统录音」底部的「仅系统录音」列表）。")
+                Text("仅在您首次调节单个应用音量或点击下方检测按钮时申请「仅系统录音」权限，日常绝不打扰，也不会录制任何音频内容。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 HStack(spacing: 10) {
-                    Button(appState.isVerifyingAudioCapture ? "检测中…" : "测试 / 请求音频捕获授权（不静音探针）") {
+                    Button(appState.isVerifyingAudioCapture ? "检测中…" : "测试并请求权限") {
                         appState.verifyAudioCapturePermission()
                     }
                     .buttonStyle(.borderedProminent)
@@ -1519,13 +1479,13 @@ public struct MainConsoleView: View {
             HStack(alignment: .firstTextBaseline) {
                 pageHeader(
                     title: "系统与电源",
-                    subtitle: "IOPMAssertion 防休眠断言、区分 P/E 核的增量性能看板、蓝牙电量与外接盘推出；关闭弹窗与本窗口立即恢复 0 后台轮询。"
+                    subtitle: "防休眠保护、处理器与内存性能、蓝牙设备电量、外接存储安全推出与本机端口查看。"
                 )
                 Spacer()
                 Button {
                     appState.refreshSystemSnapshot()
                 } label: {
-                    Label("立即刷新读数", systemImage: "arrow.clockwise")
+                    Label("刷新数据", systemImage: "arrow.clockwise")
                 }
                 .disabled(!appState.hasSystemController)
             }
@@ -1562,10 +1522,10 @@ public struct MainConsoleView: View {
                 .background(Color.green.opacity(0.11), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
 
-            // Card 1: IOPMAssertion Sleep Guard, Countdown & Event-Driven App Rules
-            detailCard(title: "电源防休眠断言（IOPMAssertion）", symbol: "bolt.shield.fill") {
+            // Card 1: Sleep Guard, Countdown & Event-Driven App Rules
+            detailCard(title: "防休眠保护", symbol: "bolt.shield.fill") {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text("当前生效策略")
+                    Text("当前状态")
                         .foregroundStyle(.secondary)
                     Spacer()
                     Text(sleepState.effectiveMode.subtitle)
@@ -1580,15 +1540,15 @@ public struct MainConsoleView: View {
                     } else {
                         StatusPill(
                             sleepState.effectiveMode.isPreventingSleep
-                                ? "\(sleepState.effectiveMode.shortLabel)（IOPM 已持有）"
-                                : "未启用断言（原生休眠）",
+                                ? "\(sleepState.effectiveMode.shortLabel)中"
+                                : "已关闭（跟随系统休眠）",
                             tone: sleepState.effectiveMode.isPreventingSleep ? .positive : .neutral
                         )
                     }
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("手动防休眠模式")
+                    Text("手动模式")
                         .font(.subheadline.weight(.medium))
 
                     Picker(
@@ -1607,7 +1567,7 @@ public struct MainConsoleView: View {
                     .disabled(!appState.hasSystemController)
 
                     HStack(spacing: 10) {
-                        Text("自动释放定时")
+                        Text("自动关闭定时")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
 
@@ -1627,7 +1587,7 @@ public struct MainConsoleView: View {
                         .disabled(!appState.hasSystemController)
                     }
 
-                    Text("安全保证：应用退出、模块停止或定时到期时 100% 自动调用 IOPMAssertionRelease，绝不残留孤儿防休眠句柄。")
+                    Text("安全保证：退出 FORMA、切回关闭或定时到期后会自动释放，不影响系统正常节能休眠。")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -1637,51 +1597,53 @@ public struct MainConsoleView: View {
 
                 // Event-driven per-app automatic anti-sleep rules
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 6) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("指定应用运行期间自动防休眠（纯事件驱动 · 0 轮询）")
+                            Text("打开特定应用时自动保持唤醒")
                                 .font(.subheadline.weight(.medium))
-                            Text("监听 NSWorkspace 进程启动/退出通知实时切换断言；目标应用退出后自动恢复系统休眠。")
+                            Text("监测指定应用启动与退出，应用全部关闭后自动恢复系统休眠。")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
 
-                        Spacer()
+                        HStack(spacing: 8) {
+                            Picker(
+                                "新规则模式",
+                                selection: $appState.selectedAppRuleModeDraft
+                            ) {
+                                Text("保后台不休眠").tag(SleepAssertionMode.preventIdleSleep)
+                                Text("常亮不息屏").tag(SleepAssertionMode.preventDisplaySleep)
+                            }
+                            .labelsHidden()
+                            .frame(width: 128)
 
-                        Picker(
-                            "新规则模式",
-                            selection: $appState.selectedAppRuleModeDraft
-                        ) {
-                            Text("保后台不休眠").tag(SleepAssertionMode.preventIdleSleep)
-                            Text("常亮不息屏").tag(SleepAssertionMode.preventDisplaySleep)
-                        }
-                        .labelsHidden()
-                        .frame(width: 128)
-
-                        Menu("添加运行中应用") {
-                            if runningRuleCandidates.isEmpty {
-                                Text("当前无未添加的前台应用")
-                            } else {
-                                ForEach(runningRuleCandidates, id: \.bundleID) { item in
-                                    Button("\(item.name) (\(item.bundleID))") {
-                                        appState.addAppSleepRule(bundleID: item.bundleID, appName: item.name)
+                            Menu("添加运行中的应用") {
+                                if runningRuleCandidates.isEmpty {
+                                    Text("当前无其他未添加应用")
+                                } else {
+                                    ForEach(runningRuleCandidates, id: \.bundleID) { item in
+                                        Button(item.name) {
+                                            appState.addAppSleepRule(bundleID: item.bundleID, appName: item.name)
+                                        }
                                     }
                                 }
                             }
-                        }
-                        .controlSize(.small)
-                        .disabled(!appState.hasSystemController)
+                            .controlSize(.small)
+                            .disabled(!appState.hasSystemController)
 
-                        Button("选择应用 (.app)…") {
-                            appState.pickApplicationForSleepRule()
+                            Button("选择应用…") {
+                                appState.pickApplicationForSleepRule()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(!appState.hasSystemController)
+
+                            Spacer()
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .disabled(!appState.hasSystemController)
                     }
 
                     if sleepState.appRules.isEmpty {
-                        Text("暂未配置指定应用规则（默认不预置任何模拟规则）。")
+                        Text("暂未添加应用防休眠规则。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .padding(.vertical, 2)
@@ -1705,7 +1667,7 @@ public struct MainConsoleView: View {
                                         Text(rule.appName)
                                             .font(.subheadline.weight(.semibold))
                                         if isMatchedRunning && rule.isEnabled {
-                                            StatusPill("运行中 · 生效", tone: .positive)
+                                            StatusPill("运行中", tone: .positive)
                                         }
                                     }
                                     Text(rule.bundleID)
@@ -1742,16 +1704,16 @@ public struct MainConsoleView: View {
             }
 
             // Card 2: Lightweight Real Hardware Performance Dashboard
-            detailCard(title: "轻量真实硬件性能看板（增量采样 · 无伪科学内存清理）", symbol: "cpu") {
-                infoRow("计算拓扑", "\(capabilities.machineModel) · \(capabilities.chipName) · \(capabilities.coreSummaryText)")
-                infoRow("当前采样状态", "\(appState.samplingMode.displayName)（主控制台 1.5s / 菜单栏弹窗 2.0s / 关闭后 0 轮询）")
+            detailCard(title: "性能实时概览", symbol: "cpu") {
+                infoRow("设备信息", "\(capabilities.machineModel) · \(capabilities.chipName) · \(capabilities.coreSummaryText)")
+                infoRow("后台策略", appState.samplingMode.displayName)
 
                 Divider()
 
                 // CPU P/E Core Breakdown
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Label("CPU 瞬时增量占用（host_processor_info 双采样差分）", systemImage: "cpu.fill")
+                        Label("CPU 实时占用", systemImage: "cpu.fill")
                             .font(.subheadline.weight(.semibold))
                         Spacer()
                         Text("总占用 \(SystemDataFormatter.formatPercentage(metrics.totalCPUUsage))")
@@ -1759,14 +1721,14 @@ public struct MainConsoleView: View {
                     }
 
                     metricProgressBarRow(
-                        label: "P 核（性能核 · \(capabilities.performanceCoreCount) 核）",
+                        label: "性能核（P 核 · \(capabilities.performanceCoreCount) 核）",
                         ratio: metrics.performanceCoreUsage,
                         valueText: SystemDataFormatter.formatPercentage(metrics.performanceCoreUsage)
                     )
 
                     if capabilities.efficiencyCoreCount > 0 {
                         metricProgressBarRow(
-                            label: "E 核（能效核 · \(capabilities.efficiencyCoreCount) 核）",
+                            label: "能效核（E 核 · \(capabilities.efficiencyCoreCount) 核）",
                             ratio: metrics.efficiencyCoreUsage,
                             valueText: SystemDataFormatter.formatPercentage(metrics.efficiencyCoreUsage)
                         )
@@ -1779,49 +1741,49 @@ public struct MainConsoleView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     if let gpu = metrics.gpuUsage {
                         metricProgressBarRow(
-                            label: "GPU 图形核心（IOAccelerator PerformanceStatistics）",
+                            label: "GPU 图形核心占用",
                             ratio: gpu,
                             valueText: SystemDataFormatter.formatPercentage(gpu)
                         )
                     } else {
                         HStack {
-                            Label("GPU 图形核心（IOAccelerator）", systemImage: "sparkles.tv")
+                            Label("GPU 图形核心占用", systemImage: "sparkles.tv")
                                 .font(.subheadline.weight(.medium))
                             Spacer()
-                            StatusPill("当前环境未返回利用率", tone: .neutral)
+                            StatusPill("暂无读数", tone: .neutral)
                         }
                     }
                 }
 
                 Divider()
 
-                // Memory, Compressor & Swap (Strictly NO fake "Clean RAM" button)
+                // Memory, Compressor & Swap
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Label("统一内存与交换区（对齐活动监视器算法）", systemImage: "memorychip")
+                        Label("内存与交换空间", systemImage: "memorychip")
                             .font(.subheadline.weight(.semibold))
                         Spacer()
                         StatusPill(
                             "内存压力：\(metrics.memoryPressure.displayName)",
-                            tone: metrics.memoryPressure.isElevated ? .warning : .positive
+                            tone: metrics.memoryPressure.isElevated ? .warning : .neutral
                         )
                     }
 
                     if metrics.memoryTotalBytes > 0 {
                         metricProgressBarRow(
-                            label: "已用内存 / 物理总量",
+                            label: "已用内存 / 总容量",
                             ratio: metrics.memoryUsageRatio,
                             valueText: "\(SystemDataFormatter.formatBytes(metrics.memoryUsedBytes)) / \(SystemDataFormatter.formatBytes(metrics.memoryTotalBytes))"
                         )
                     }
 
-                    HStack(spacing: 16) {
+                    HStack(spacing: 12) {
                         infoPillStat(
-                            title: "压缩内存 (Compressor)",
+                            title: "已压缩内存",
                             value: SystemDataFormatter.formatBytes(metrics.memoryCompressedBytes)
                         )
                         infoPillStat(
-                            title: "Swap 已用 / 总分配",
+                            title: "交换空间 (Swap)",
                             value: "\(SystemDataFormatter.formatBytes(metrics.swapUsedBytes)) / \(SystemDataFormatter.formatBytes(metrics.swapTotalBytes))"
                         )
                     }
@@ -1831,24 +1793,30 @@ public struct MainConsoleView: View {
 
                 // Real-Time Network & Disk I/O + Root Volume Space
                 VStack(alignment: .leading, spacing: 8) {
-                    Label("实时物理网络吞吐与磁盘读写（已过滤 lo0 回环与 utun 隧道双计）", systemImage: "network")
+                    Label("网络速率与磁盘读写（已自动过滤 VPN 等虚拟流量）", systemImage: "network")
                         .font(.subheadline.weight(.semibold))
 
-                    HStack(spacing: 12) {
+                    LazyVGrid(
+                        columns: [
+                            GridItem(.flexible(), spacing: 10),
+                            GridItem(.flexible(), spacing: 10)
+                        ],
+                        spacing: 8
+                    ) {
                         infoPillStat(
-                            title: "实时下行网速 ↓",
+                            title: "实时下载 ↓",
                             value: SystemDataFormatter.formatTransferRate(metrics.networkDownloadBytesPerSec)
                         )
                         infoPillStat(
-                            title: "实时上行网速 ↑",
+                            title: "实时上传 ↑",
                             value: SystemDataFormatter.formatTransferRate(metrics.networkUploadBytesPerSec)
                         )
                         infoPillStat(
-                            title: "磁盘读取速率",
+                            title: "磁盘读取",
                             value: SystemDataFormatter.formatTransferRate(metrics.diskReadBytesPerSec)
                         )
                         infoPillStat(
-                            title: "磁盘写入速率",
+                            title: "磁盘写入",
                             value: SystemDataFormatter.formatTransferRate(metrics.diskWriteBytesPerSec)
                         )
                     }
@@ -1857,7 +1825,7 @@ public struct MainConsoleView: View {
                        let rootTotal = metrics.rootVolumeTotalBytes,
                        let rootRatio = metrics.rootVolumeUsedRatio {
                         metricProgressBarRow(
-                            label: "系统主卷 (/) 存储空间",
+                            label: "系统磁盘空间",
                             ratio: rootRatio,
                             valueText: "可用 \(SystemDataFormatter.formatBytes(rootAvail)) / 共 \(SystemDataFormatter.formatBytes(rootTotal))"
                         )
@@ -1866,13 +1834,13 @@ public struct MainConsoleView: View {
             }
 
             // Card 3: Bluetooth Peripheral Battery & Safe External Volume Eject
-            detailCard(title: "蓝牙外设电量与外接存储管理", symbol: "externaldrive.connected.to.line.below") {
+            detailCard(title: "蓝牙设备电量与外接存储", symbol: "externaldrive.connected.to.line.below") {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("已连接蓝牙外设电量（零权限只读 IORegistry / IOPS）")
+                    Text("已连接的蓝牙设备")
                         .font(.subheadline.weight(.semibold))
 
                     if sysSnap.bluetoothPeripherals.isEmpty {
-                        Text("当前未探测到已连接的蓝牙 HID 或音频外设。")
+                        Text("当前未检测到已连接的蓝牙鼠标、键盘或音频设备。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else {
@@ -1898,7 +1866,7 @@ public struct MainConsoleView: View {
                                         .controlSize(.small)
                                     StatusPill(
                                         "\(pct)%",
-                                        tone: pct <= 20 ? .warning : .positive
+                                        tone: pct <= 20 ? .warning : .neutral
                                     )
                                 } else {
                                     StatusPill("未上报电量", tone: .neutral)
@@ -1913,11 +1881,11 @@ public struct MainConsoleView: View {
                 Divider()
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("可推出外接存储卷（排除内部系统卷 · 实时监听插拔）")
+                    Text("可安全推出的外接磁盘")
                         .font(.subheadline.weight(.semibold))
 
                     if sysSnap.externalVolumes.isEmpty {
-                        Text("当前未挂载可推出的外接移动硬盘、U 盘或存储卡。插入外接盘后将自动在此与菜单栏浮现。")
+                        Text("当前未挂载外接移动硬盘、U 盘或存储卡。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else {
@@ -1962,8 +1930,8 @@ public struct MainConsoleView: View {
                 }
             }
 
-            // Card 4: On-Demand Local Developer Listening TCP Ports Inspector (Strictly Manual, 0 Polling)
-            detailCard(title: "开发者辅助 · 本地监听 TCP 端口速查（按需手动刷新）", symbol: "terminal") {
+            // Card 4: On-Demand Local Developer Listening TCP Ports Inspector
+            detailCard(title: "本地占用端口速查（开发者工具）", symbol: "terminal") {
                 HStack(spacing: 10) {
                     Button {
                         appState.toggleDeveloperPortsExpanded()
@@ -1971,7 +1939,7 @@ public struct MainConsoleView: View {
                         HStack(spacing: 6) {
                             Image(systemName: appState.isDeveloperPortsExpanded ? "chevron.down" : "chevron.right")
                                 .font(.caption.weight(.semibold))
-                            Text(appState.isDeveloperPortsExpanded ? "收起端口列表" : "展开查看本机监听中的 TCP 端口")
+                            Text(appState.isDeveloperPortsExpanded ? "收起端口列表" : "查看本机监听端口")
                                 .font(.subheadline.weight(.medium))
                         }
                     }
@@ -1982,7 +1950,7 @@ public struct MainConsoleView: View {
                         Button {
                             appState.scanDeveloperPorts()
                         } label: {
-                            Label(appState.isScanningPorts ? "扫描中…" : "手动刷新端口", systemImage: "arrow.clockwise")
+                            Label(appState.isScanningPorts ? "扫描中…" : "手动刷新", systemImage: "arrow.clockwise")
                         }
                         .controlSize(.small)
                         .disabled(appState.isScanningPorts || !appState.hasSystemController)
@@ -1991,11 +1959,11 @@ public struct MainConsoleView: View {
                     Spacer()
 
                     if !appState.listeningPorts.isEmpty {
-                        StatusPill("\(appState.listeningPorts.count) 个监听项", tone: .neutral)
+                        StatusPill("\(appState.listeningPorts.count) 项", tone: .neutral)
                     }
                 }
 
-                Text("基于 Darwin 原生 libproc 按需只读扫描，绝不后台轮询；自动保护 PID <= 100、Root 与其他系统账户进程。")
+                Text("仅在展开或手动刷新时扫描本地 TCP 监听端口，系统关键进程已自动保护。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -2017,7 +1985,7 @@ public struct MainConsoleView: View {
 
                     let filtered = appState.filteredListeningPorts
                     if filtered.isEmpty {
-                        Text(appState.isScanningPorts ? "正在读取本机 TCP LISTEN 套接字…" : "未找到匹配的本地监听 TCP 端口。")
+                        Text(appState.isScanningPorts ? "正在读取本机占用端口…" : "未找到匹配的本地监听端口。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .padding(.vertical, 6)
@@ -2059,7 +2027,7 @@ public struct MainConsoleView: View {
                 if entry.isProtectedSystemProcess {
                     StatusPill(entry.protectionReason ?? "系统保护", tone: .neutral)
                 } else if !isConfirming {
-                    Button("释放 (SIGTERM)") {
+                    Button("结束进程") {
                         appState.requestTerminatePort(entry)
                     }
                     .buttonStyle(.bordered)
@@ -2071,10 +2039,10 @@ public struct MainConsoleView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.shield.fill")
                         .foregroundStyle(.orange)
-                    Text("确认向「\(entry.processName)」(PID \(entry.pid)) 发送温和退出信号 SIGTERM？")
+                    Text("确认让「\(entry.processName)」(PID \(entry.pid)) 正常退出？")
                         .font(.caption.weight(.medium))
                     Spacer()
-                    Button("确认发送 SIGTERM") {
+                    Button("确认退出") {
                         appState.confirmTerminatePort(entry)
                     }
                     .buttonStyle(.borderedProminent)
@@ -2089,6 +2057,9 @@ public struct MainConsoleView: View {
                 }
                 .padding(8)
                 .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .onExitCommand {
+                    appState.cancelTerminatePort()
+                }
             }
         }
         .padding(.horizontal, 10)
@@ -2158,7 +2129,7 @@ public struct MainConsoleView: View {
                         infoRow(battery.isCharging ? "预计充满剩余" : "预计续航剩余", "\(remaining) 分钟")
                     }
                 } else {
-                    infoRow("内置电池读数", "正在读取 AppleSmartBattery 与 IOPS 电源状态…")
+                    infoRow("内置电池状态", "正在读取电池信息…")
                 }
             }
         }
@@ -2225,14 +2196,14 @@ public struct MainConsoleView: View {
             }
 
             // Step-by-Step Permission Checklist (3 Real Permissions + Optional Auto-Launch)
-            detailCard(title: "逐项权限配置（点一项、开一项，清晰不混乱）", symbol: "list.bullet.clipboard") {
-                // Step 1: Accessibility (Single permission needed for keyboard hotkeys)
+            detailCard(title: "逐项权限与启动配置", symbol: "list.bullet.clipboard") {
+                // Step 1: Accessibility
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .center, spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("1. 辅助功能（键盘亮度与音量热键）")
+                            Text("1. 辅助功能（响应键盘亮度与音量键）")
                                 .font(.body.weight(.medium))
-                            Text("接管键盘原生亮度/音量键并平滑调节外接显示器所必需（无需额外开启「输入监控」）。")
+                            Text("用于接管键盘亮度/音量按键并调节外接显示器。")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -2253,7 +2224,7 @@ public struct MainConsoleView: View {
                             appState.openAccessibilitySettings()
                         }
                         .controlSize(.small)
-                        Button("定位 FORMA.app") {
+                        Button("定位应用") {
                             appState.revealCurrentAppInFinder()
                         }
                         .controlSize(.small)
@@ -2261,16 +2232,16 @@ public struct MainConsoleView: View {
 
                     if !appState.isAccessibilityPermissionReady {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("如何手动添加到「辅助功能」列表（如果系统设置里看不到 FORMA）：")
+                            Text("如果系统设置里看不到 FORMA，可按下面任一方式手动添加：")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(.primary)
-                            Text("• 方法 A：点「打开系统设置」→ 点列表左下角「+」→ 左侧选「应用程序」→ 选中 FORMA 点「打开」并开启开关。")
+                            Text("• 点击「打开系统设置」→ 点击左下角「+」→ 从「应用程序」选中 FORMA 并开启开关。")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
-                            Text("• 方法 B：点「定位 FORMA.app」，直接把访达里的 FORMA 图标拖进系统设置的「辅助功能」列表即可。")
+                            Text("• 或点击「定位应用」，直接把 FORMA 图标拖进「辅助功能」列表即可。")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
-                            Text("• 若列表里已有旧 FORMA 且开关亮着但此处仍显示未授权：请先选中它点左下角「-」减号彻底删掉，再用方法 A 重新添加。")
+                            Text("• 若列表里已有旧记录且开关开启但仍提示未授权：请先选中并点「-」删除后重新添加。")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
@@ -2285,9 +2256,9 @@ public struct MainConsoleView: View {
                 // Step 2: System Audio Capture
                 HStack(alignment: .center, spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("2. 系统音频捕获（单应用独立调音量）")
+                        Text("2. 系统音频权限（调节单个应用音量）")
                             .font(.body.weight(.medium))
-                        Text("仅在调节单个发声应用音量时使用，绝不录制或保存任何音频内容。")
+                        Text("仅在调节单个应用音量时使用，不会录制或保存任何音频。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -2296,10 +2267,10 @@ public struct MainConsoleView: View {
                         appState.audioSnapshot.capturePermissionState.badgeText,
                         tone: appState.audioSnapshot.capturePermissionState.isWarning
                             ? .warning
-                            : (appState.isAudioCapturePermissionReady ? .positive : .neutral)
+                            : .neutral
                     )
                     if !appState.isAudioCapturePermissionReady {
-                        Button("授权音频捕获") {
+                        Button("授权调音") {
                             appState.requestAudioCapturePermissionOnly()
                         }
                         .buttonStyle(.borderedProminent)
@@ -2318,9 +2289,9 @@ public struct MainConsoleView: View {
                     // Step 3: Privileged Thermal Helper
                     HStack(alignment: .center, spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("3. 特权温控助手（风扇调速与看门狗保护）")
+                            Text("3. 后台调速服务（安全调节风扇转速）")
                                 .font(.body.weight(.medium))
-                            Text("独立特权进程隔离 SMC 风扇写入；退出、休眠或断连时 100% 自动回退系统温控。")
+                            Text("由独立安全服务负责调节风扇转速；应用退出或休眠时自动交还系统控制。")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -2333,7 +2304,7 @@ public struct MainConsoleView: View {
                             Button(
                                 appState.thermalSnapshot.helperStatus == .requiresApproval
                                     ? "前往批准"
-                                    : "注册助手"
+                                    : "启用服务"
                             ) {
                                 appState.requestThermalHelperPermissionOnly()
                             }
@@ -2354,7 +2325,7 @@ public struct MainConsoleView: View {
                 // Optional: Login Item Auto-Launch
                 HStack(alignment: .center, spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("开机自动启动（可选 · SMAppService）")
+                        Text("开机自动启动（可选）")
                             .font(.body.weight(.medium))
                         Text(appState.loginItemStatus.detailNote)
                             .font(.caption)
@@ -2387,14 +2358,14 @@ public struct MainConsoleView: View {
                 Divider()
 
                 if !appState.hotkeyStatus.bundlePath.isEmpty {
-                    infoRow("当前运行路径", appState.hotkeyStatus.bundlePath)
+                    infoRow("应用位置", appState.hotkeyStatus.bundlePath)
                 }
                 if !appState.hotkeyStatus.codeSignatureSummary.isEmpty {
-                    infoRow("当前代码签名", appState.hotkeyStatus.codeSignatureSummary)
+                    infoRow("应用签名", appState.hotkeyStatus.codeSignatureSummary)
                 }
                 infoRow(
-                    "后台常驻策略",
-                    "当前模式：\(appState.samplingMode.displayName)（关闭顶栏网速与窗口后严格保持 0 后台轮询）"
+                    "后台功耗策略",
+                    appState.samplingMode.displayName
                 )
             }
         }

@@ -12,22 +12,22 @@ public enum MenuBarMetricCategory: String, Codable, CaseIterable, Identifiable, 
     public var displayName: String {
         switch self {
         case .pairedGroup:
-            return "双行成对黄金组"
+            return "组合指标"
         case .singleMetric:
-            return "独立单项"
+            return "单项指标"
         case .eventBadge:
-            return "纯事件驱动状态标"
+            return "状态图标"
         }
     }
 
     public var shortTag: String {
         switch self {
         case .pairedGroup:
-            return "成对组"
+            return "组合"
         case .singleMetric:
             return "单项"
         case .eventBadge:
-            return "0 轮询"
+            return "零开销"
         }
     }
 }
@@ -110,15 +110,15 @@ public enum MenuBarMetricItem: String, Codable, CaseIterable, Identifiable, Send
         case .networkSpeed:
             return "实时网速（↑ / ↓）"
         case .cpuAndGPU:
-            return "算力对（CPU + GPU）"
+            return "CPU + GPU 负载"
         case .cpuAndMemory:
-            return "瓶颈对（CPU + 内存）"
+            return "CPU + 内存占用"
         case .thermalAndFan:
-            return "散热因果对（温度 + 风扇）"
+            return "温度 + 风扇转速"
         case .diskIO:
-            return "存储吞吐对（读 R / 写 W）"
+            return "磁盘读写速率"
         case .batteryPower:
-            return "电池能耗对（电量 + 实时功率）"
+            return "电池电量 + 功率"
         case .cpuUsage:
             return "CPU 利用率"
         case .memoryUsage:
@@ -130,7 +130,7 @@ public enum MenuBarMetricItem: String, Codable, CaseIterable, Identifiable, Send
         case .fanSpeed:
             return "风扇转速"
         case .sleepGuardBadge:
-            return "防休眠激活徽章"
+            return "防休眠状态图标"
         }
     }
 
@@ -154,29 +154,29 @@ public enum MenuBarMetricItem: String, Codable, CaseIterable, Identifiable, Send
     public var subtitle: String {
         switch self {
         case .networkSpeed:
-            return "上行上传 ↑ / 下行下载 ↓，过滤回环与 VPN 虚拟隧道双计"
+            return "上方上传 ↑ / 下方下载 ↓，自动忽略本地与 VPN 虚拟重复流量"
         case .cpuAndGPU:
-            return "上行 CPU % / 下行 GPU %，同量纲算力一格直览"
+            return "上方 CPU 占比 / 下方 GPU 占比，同框对比核心负载"
         case .cpuAndMemory:
-            return "上行 CPU % / 下行内存 % 或已用 GB，最省顶栏宽度"
+            return "上方 CPU 占比 / 下方内存占用，兼顾最省状态栏空间"
         case .thermalAndFan:
-            return "上行 CPU 核心均温 °C / 下行风扇转速；无风扇机型自动仅显温度"
+            return "上方 CPU 平均温度 / 下方风扇转速；无风扇机型仅显示温度"
         case .diskIO:
-            return "上行读取 R / 下行写入 W，与网速统一右对齐防抖风格"
+            return "上方磁盘读取 R / 下方磁盘写入 W，与网速对齐防晃动"
         case .batteryPower:
-            return "上行电量 % / 下行实时瓦数（-14W / +65W），仅内置电池机型显示"
+            return "上方电池电量 % / 下方实时充放电功率（仅笔记本显示）"
         case .cpuUsage:
-            return "Mach 处理器真实瞬时增量利用率"
+            return "处理器实时占用率"
         case .memoryUsage:
-            return "支持百分比 % 或已用 GB 切换，附内存压力状态提示"
+            return "支持百分比或已用容量切换，高压力时自动提醒"
         case .gpuUsage:
-            return "IOAccelerator 实时图形核心利用率"
+            return "图形处理器实时占用率"
         case .cpuTemperature:
-            return "AppleSMC / IOHID 核心代表平均温度"
+            return "处理器主要核心平均温度"
         case .fanSpeed:
-            return "AppleSMC 真实风扇转速，无风扇机型自动隐藏"
+            return "内置散热风扇当前转速，无风扇机型自动隐藏"
         case .sleepGuardBadge:
-            return "纯事件驱动严格 0 轮询；关闭时 0 pt 占位，开启后自动浮现及定时倒计时"
+            return "关闭防休眠时不占菜单栏位置，开启后自动显示图标与倒计时"
         }
     }
 
@@ -233,18 +233,18 @@ public enum MenuBarMetricItem: String, Codable, CaseIterable, Identifiable, Send
 
     public var samplingCostTag: String {
         switch self {
-        case .networkSpeed: return "仅采网卡"
+        case .networkSpeed: return "仅网速"
         case .cpuAndGPU: return "CPU + GPU"
         case .cpuAndMemory: return "CPU + 内存"
-        case .thermalAndFan: return "温控 5s 轻采"
-        case .diskIO: return "仅采磁盘"
-        case .batteryPower: return "仅采电池"
-        case .cpuUsage: return "仅采 CPU"
-        case .memoryUsage: return "仅采内存"
-        case .gpuUsage: return "仅采 GPU"
-        case .cpuTemperature: return "温控 5s 轻采"
-        case .fanSpeed: return "温控 5s 轻采"
-        case .sleepGuardBadge: return "0 轮询"
+        case .thermalAndFan: return "温控每 5 秒"
+        case .diskIO: return "仅磁盘"
+        case .batteryPower: return "仅电池"
+        case .cpuUsage: return "仅 CPU"
+        case .memoryUsage: return "仅内存"
+        case .gpuUsage: return "仅 GPU"
+        case .cpuTemperature: return "温控每 5 秒"
+        case .fanSpeed: return "温控每 5 秒"
+        case .sleepGuardBadge: return "无后台开销"
         }
     }
 
@@ -301,11 +301,11 @@ public enum MenuBarMetricsLayoutStyle: String, Codable, CaseIterable, Identifiab
     public var styleDescription: String {
         switch self {
         case .minimalTwoLine:
-            return "默认 · 18pt 双行纯数字，标签次级透明度、数值 Semibold 等宽右对齐，严禁细体字重，最省顶栏宽度且零抖动。"
+            return "默认 · 紧凑双行数字排版，最省菜单栏空间，数值变化时平稳不晃动。"
         case .miniGaugeTwoLine:
-            return "20pt 双行 + 2pt 连续容量微条（呼应 Apple HIG Gauges），为 CPU/GPU/内存 配极细图形负载条，扫一眼即知压力。"
+            return "双行数字搭配迷你负荷进度条，一眼看清 CPU、GPU 与内存负载压力。"
         case .singleLineLarge:
-            return "18pt 单行 12pt Medium 等宽大字横排，视觉更舒展，适合只勾选 1–2 项偏好大字号的用户。"
+            return "单行较大字号横排，阅读更舒展，适合只开启 1–2 项指标时使用。"
         }
     }
 
@@ -366,10 +366,10 @@ public enum MenuBarMetricsPreset: String, Codable, CaseIterable, Identifiable, S
 
     public var subtitle: String {
         switch self {
-        case .iconOnly: return "0 轮询"
-        case .minimalNetwork: return "仅采网卡"
-        case .computeAndThermal: return "CPU/GPU + 温控"
-        case .proDeveloper: return "网速/瓶颈/温控/磁盘/防休眠"
+        case .iconOnly: return "省电无开销"
+        case .minimalNetwork: return "仅显示网速"
+        case .computeAndThermal: return "算力 + 温控"
+        case .proDeveloper: return "网速、算力、温控与磁盘"
         }
     }
 

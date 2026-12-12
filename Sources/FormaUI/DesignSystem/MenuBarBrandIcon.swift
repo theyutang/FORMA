@@ -12,27 +12,27 @@ public enum MenuBarIconStyle: String, Codable, CaseIterable, Identifiable, Senda
     public var shortLabel: String {
         switch self {
         case .monochromeTemplate:
-            return "A2 原生单色模板（默认）"
+            return "原生单色图标（推荐）"
         case .colorfulThumbnail:
-            return "A2 彩色精致缩略标"
+            return "彩色精致图标"
         }
     }
 
     public var fullTitle: String {
         switch self {
         case .monochromeTemplate:
-            return "A2 原生单色模板（默认，自动适配深浅色与液态玻璃顶栏）"
+            return "原生单色图标（默认，随菜单栏明暗自动适配）"
         case .colorfulThumbnail:
-            return "A2 彩色精致缩略标"
+            return "彩色精致图标"
         }
     }
 
     public var styleDescription: String {
         switch self {
         case .monochromeTemplate:
-            return "基于 18×18pt Retina 矢量 Alpha 模板绘制 A2 液态 Bento 四宫格，随系统深/浅色壁纸与 macOS 液态玻璃顶栏自动反色。"
+            return "简洁单色网格图标，随浅色、深色壁纸与菜单栏自动反色融入。"
         case .colorfulThumbnail:
-            return "保留 AppIcon 同款深海蓝灰底框、暖金渐变滑块与冰蓝/弯月方砖；搭配顶栏网速时右侧文字通过 NSColor.labelColor 独立随深浅色顶栏自动反色。"
+            return "保留应用图标的深蓝底框与暖金滑块质感；右侧文字仍会随菜单栏明暗自动适配。"
         }
     }
 }

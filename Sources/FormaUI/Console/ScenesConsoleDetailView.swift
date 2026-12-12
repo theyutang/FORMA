@@ -16,11 +16,12 @@ public struct ScenesConsoleDetailView: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("场景联动（Smart Scenes）")
+                    Text("智能场景联动")
                         .font(.title2.weight(.semibold))
-                    Text("跨显示器纯硬件亮度、音频输出切换、音量限幅、防休眠与温控的一键与事件驱动编排；支持前态快照一键撤销还原。")
+                    Text("将显示器亮度、音频输出、音量上限、防休眠与风扇模式组合成一键场景或自动规则；切换后可一键还原。")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 Spacer()
@@ -159,6 +160,7 @@ public struct ScenesConsoleDetailView: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .formaSurface(.compactCard, cornerRadius: 14)
     }
@@ -174,7 +176,7 @@ public struct ScenesConsoleDetailView: View {
                 if let active = snap.activeScene {
                     StatusPill("当前激活：\(active.name)", tone: .positive)
                 } else {
-                    StatusPill("当前无激活场景覆盖", tone: .neutral)
+                    StatusPill("未激活场景", tone: .neutral)
                 }
             }
 
@@ -188,6 +190,7 @@ public struct ScenesConsoleDetailView: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .formaSurface(.compactCard, cornerRadius: 14)
     }
@@ -301,6 +304,9 @@ public struct ScenesConsoleDetailView: View {
                 }
                 .padding(8)
                 .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .onExitCommand {
+                    appState.cancelDeleteScene()
+                }
             }
         }
         .padding(12)
@@ -383,7 +389,7 @@ public struct ScenesConsoleDetailView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("防抖冷却：\(formatSafeSeconds(editor.cooldownSecondsDraft))")
+                    Text("触发冷却：\(formatSafeSeconds(editor.cooldownSecondsDraft))")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                     FormaLiquidSlider(
@@ -404,7 +410,7 @@ public struct ScenesConsoleDetailView: View {
 
             // Triggers Section
             VStack(alignment: .leading, spacing: 8) {
-                Text("触发条件（满足任一条件自动触发）")
+                Text("触发条件（满足任一项自动生效）")
                     .font(.subheadline.weight(.semibold))
 
                 ForEach(Array(editor.triggersDraft.enumerated()), id: \.offset) { idx, trigger in
@@ -455,7 +461,7 @@ public struct ScenesConsoleDetailView: View {
 
             // Actions Section
             VStack(alignment: .leading, spacing: 8) {
-                Text("跨模块联动动作（按顺序执行，支持一键还原前态）")
+                Text("触发后执行动作（支持撤销还原）")
                     .font(.subheadline.weight(.semibold))
 
                 if editor.actionsDraft.isEmpty {
@@ -506,6 +512,7 @@ public struct ScenesConsoleDetailView: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .formaSurface(.compactCard, cornerRadius: 14)
         .overlay(
@@ -543,16 +550,16 @@ public struct ScenesConsoleDetailView: View {
             .frame(width: 150)
 
         case .thermalPressure:
-            Picker("热压力阈值", selection: $editor.triggerThermalThreshold) {
-                Text("微温 (Fair)").tag(SystemThermalPressure.fair)
-                Text("偏高 (Serious)").tag(SystemThermalPressure.serious)
-                Text("过热 (Critical)").tag(SystemThermalPressure.critical)
+            Picker("散热负荷阈值", selection: $editor.triggerThermalThreshold) {
+                Text("轻度升温").tag(SystemThermalPressure.fair)
+                Text("偏高负荷").tag(SystemThermalPressure.serious)
+                Text("过热警戒").tag(SystemThermalPressure.critical)
             }
             .labelsHidden()
             .frame(width: 150)
 
         case .appLaunched, .appTerminated:
-            TextField("应用 Bundle ID（如 com.apple.dt.Xcode）", text: $editor.triggerAppBundleID)
+            TextField("选择或输入应用标识（如 Xcode）", text: $editor.triggerAppBundleID)
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 220)
             if !runningApps.isEmpty {

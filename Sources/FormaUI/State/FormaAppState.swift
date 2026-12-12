@@ -92,6 +92,10 @@ public final class FormaAppState {
     public var pendingTerminatePortEntry: ListeningPortEntry?
 
     public var selectedConsoleSection: ConsoleSection? = .overview
+    public var isOverviewDiagnosticsExpanded = false
+    public var isDisplayDiagnosticsExpanded = false
+    public var isMenuBarLabOptionsExpanded = false
+    public var isAudioDiagnosticsExpanded = false
     public private(set) var popoverContentHeight: CGFloat = 0
     public private(set) var loginItemStatus: LoginItemStatus = .notRegistered
     public private(set) var loginItemErrorMessage: String?

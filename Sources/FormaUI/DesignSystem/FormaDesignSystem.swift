@@ -17,18 +17,18 @@ public enum PopoverScrollbarStyle: String, Codable, CaseIterable, Identifiable, 
     public var shortLabel: String {
         switch self {
         case .microCapsule:
-            return "极细短胶囊指示条（默认）"
+            return "细长胶囊指示条（默认）"
         case .completelyHidden:
-            return "完全隐藏（纯触控板/滚轮）"
+            return "完全隐藏（触控板/滚轮）"
         }
     }
 
     public var styleDescription: String {
         switch self {
         case .microCapsule:
-            return "彻底隐藏系统粗长滚动槽，仅在内容超出限高且滚动或悬停时柔和浮现 2.5pt 超细短胶囊指示条，静止后自动渐隐。"
+            return "隐藏粗大的系统滚动槽，仅在内容超出一屏且滚动或悬停边缘时轻柔显现，静止后自动隐去。"
         case .completelyHidden:
-            return "完全不显示任何右侧滚动条，保持极简无边框视觉，通过触控板或鼠标滚轮顺滑浏览。"
+            return "完全隐藏右侧滚动条，保持极简无边框视觉，通过触控板或鼠标滚轮顺滑浏览。"
         }
     }
 }
@@ -62,30 +62,30 @@ public enum PopoverCardID: String, Codable, CaseIterable, Identifiable, Sendable
     public var title: String {
         switch self {
         case .display:
-            return "显示器硬件亮度"
+            return "显示器亮度"
         case .audio:
-            return "音频输出与单应用混音"
+            return "音频与单应用音量"
         case .scenes:
-            return "Smart Scenes 快捷场景"
+            return "智能场景"
         case .thermal:
-            return "温控与风扇状态"
+            return "温控与风扇"
         case .system:
-            return "系统性能、防休眠与外接卷"
+            return "系统、防休眠与外接盘"
         }
     }
 
     public var subtitle: String {
         switch self {
         case .display:
-            return "外接显示器硬件背光快速调节"
+            return "外接显示器硬件亮度快速调节"
         case .audio:
-            return "主音量、多输出一键快切与按需 CATap 单应用独立音量"
+            return "主音量、输出切换与单个应用独立调音"
         case .scenes:
-            return "3 个内置跨模块场景一键触发、激活态与还原前态"
+            return "常用场景一键触发，支持撤销还原到切换前状态"
         case .thermal:
-            return "CPU/GPU/SoC/SSD 代表峰值温度与风扇实时转速（无风扇机型自动隐藏风扇行）"
+            return "芯片温度与风扇实时转速（无风扇机型自动隐藏风扇）"
         case .system:
-            return "IOPMAssertion 防休眠胶囊、P/E 核与内存速览、外接移动盘安全推出"
+            return "防休眠快捷控制、CPU/内存速览与外接磁盘推出"
         }
     }
 
@@ -377,22 +377,22 @@ public enum MenuBarLayoutStyle: String, CaseIterable, Identifiable, Sendable {
     public var fullTitle: String {
         switch self {
         case .controlCenter:
-            return "方案 A：原生控制中心风"
+            return "方案 A · 控制中心"
         case .compactCards:
-            return "方案 B：紧凑分组卡片风"
+            return "方案 B · 分组卡片"
         case .minimalStream:
-            return "方案 C：极简信息流风"
+            return "方案 C · 极简列表"
         }
     }
 
     public var styleDescription: String {
         switch self {
         case .controlCenter:
-            return "大圆角 Liquid Glass / 磨砂磁贴 + Bento 分块，贴近系统 Control Center 手感"
+            return "大圆角毛玻璃分块排版，贴近 macOS 控制中心操作手感"
         case .compactCards:
-            return "12pt 紧凑圆角分组卡片 + 结构化键值列表，同屏信息密度更高"
+            return "紧凑圆角分组卡片，同屏显示更多信息"
         case .minimalStream:
-            return "去套盒轻量信息流 + 细分割线与胶囊标签，视觉干扰最低"
+            return "轻量列表搭配细分割线，视觉干扰最低"
         }
     }
 
@@ -438,22 +438,22 @@ public enum FormaPopoverVisualStyle: String, Codable, CaseIterable, Identifiable
     public var fullTitle: String {
         switch self {
         case .translucentTint:
-            return "方案 A：原生通透玻璃 · 淡彩功能色"
+            return "方案 A：通透玻璃 · 柔和分区色"
         case .seamlessControlCenter:
-            return "方案 B：Control Center 无缝融合层"
+            return "方案 B：原生融合 · 极简描边"
         case .softTintedGlass:
-            return "方案 C：柔雾分层玻璃 · 轻色相染色"
+            return "方案 C：柔雾彩底 · 高对比分区"
         }
     }
 
     public var styleDescription: String {
         switch self {
         case .translucentTint:
-            return "去掉双层玻璃发白，通透半透明层次面融入底板，搭配柔和语义色区分显示/音频/温控/系统模块。"
+            return "通透半透明层次融入桌面，用柔和彩色区分显示、音频、温控与系统区域。"
         case .seamlessControlCenter:
-            return "卡片近乎无缝融入顶层玻璃底板，仅靠极细内描边与微弱明暗差分层，由滑块与激活控件承担色彩锚点。"
+            return "卡片轻柔融入底层玻璃，仅用极细边界分隔，由滑块色彩承担视觉焦点。"
         case .softTintedGlass:
-            return "每个功能模块自带 4–6% 低饱和微色相底雾与高辨识度语义控件，功能分区一眼可辨。"
+            return "每个功能块带有一层极淡的柔和底色，分区辨识度更高。"
         }
     }
 

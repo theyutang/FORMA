@@ -460,5 +460,22 @@ struct FormaApp: App {
             MainConsoleView(appState: appState)
         }
         .defaultSize(width: 860, height: 640)
+        .commands {
+            FormaAppCommands()
+        }
+    }
+}
+
+private struct FormaAppCommands: Commands {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Commands {
+        CommandGroup(replacing: .appSettings) {
+            Button("控制台与设置…") {
+                openWindow(id: FormaWindowID.console)
+                NSApp.activate(ignoringOtherApps: true)
+            }
+            .keyboardShortcut(",", modifiers: .command)
+        }
     }
 }

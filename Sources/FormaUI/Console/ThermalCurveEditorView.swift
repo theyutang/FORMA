@@ -122,7 +122,7 @@ public struct ThermalControlAndCurveSectionView: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Label(
-                    helperReady ? "特权温控助手已就绪" : "特权温控助手（SMAppService 独立守护进程）",
+                    helperReady ? "后台调速服务已就绪" : "后台调速服务（独立安全保护）",
                     systemImage: "lock.shield.fill"
                 )
                 .font(helperReady ? .subheadline.weight(.semibold) : .headline)
@@ -163,7 +163,7 @@ public struct ThermalControlAndCurveSectionView: View {
                             appState.registerThermalPrivilegedHelper()
                         } label: {
                             Label(
-                                appState.isRegisteringThermalHelper ? "正在请求注册…" : "注册特权温控助手",
+                                appState.isRegisteringThermalHelper ? "正在启用…" : "启用后台调速服务",
                                 systemImage: "key.radiowaves.forward.fill"
                             )
                         }
@@ -185,14 +185,15 @@ public struct ThermalControlAndCurveSectionView: View {
 
                     Spacer()
 
-                    StatusPill("当前：只读监测模式（禁写 SMC）", tone: .neutral)
+                    StatusPill("当前：仅监测温度与转速", tone: .neutral)
                 }
             } else {
-                Text("看门狗每 2 秒保活；退出、休眠或核心温度触及保护红线时 100% 自动写回原生 SMC 温控。")
+                Text("后台安全看护每 2 秒检查一次连接；退出、休眠或高温触发保护时会自动交还系统温控。")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(helperReady ? 12 : 16)
         .formaSurface(.compactCard, cornerRadius: 14)
     }
@@ -274,7 +275,7 @@ public struct ThermalControlAndCurveSectionView: View {
                                 )
                         )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(FormaPressableButtonStyle())
                 }
             }
 
@@ -290,6 +291,7 @@ public struct ThermalControlAndCurveSectionView: View {
                 fixedRPMModeBody(canControl: canControl)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .formaSurface(.compactCard, cornerRadius: 14)
     }
@@ -303,9 +305,9 @@ public struct ThermalControlAndCurveSectionView: View {
                 .foregroundStyle(.green)
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(snap.mode == .systemAuto ? "当前由 macOS 原生 SMC 全权温控" : "切换回 macOS 原生自动温控")
+                Text(snap.mode == .systemAuto ? "当前由 macOS 自动控制风扇" : "切换回 macOS 原生自动温控")
                     .font(.subheadline.weight(.semibold))
-                Text("主进程与特权助手均不干预风扇转速，窗口关闭后保持 0 后台轮询与 0 额外功耗。")
+                Text("完全交还系统自动调度，窗口关闭后零额外后台占用。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -402,7 +404,7 @@ public struct ThermalControlAndCurveSectionView: View {
                                 )
                         )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(FormaPressableButtonStyle())
                     .disabled(appState.isApplyingThermalMode)
                 }
             }
@@ -428,7 +430,7 @@ public struct ThermalControlAndCurveSectionView: View {
                 )
 
                 HStack {
-                    Text("安全下限 \(safeMinRPM) RPM (F0Mn)")
+                    Text("最低安全转速 \(safeMinRPM) RPM")
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -438,7 +440,7 @@ public struct ThermalControlAndCurveSectionView: View {
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Text("最高转速 \(safeMaxRPM) RPM (F0Mx)")
+                    Text("最高转速 \(safeMaxRPM) RPM")
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -452,7 +454,7 @@ public struct ThermalControlAndCurveSectionView: View {
                     Label(
                         canControl
                             ? (activeFixedRPM == selectedRPM ? "当前已锁定 \(selectedRPM) RPM" : "按 \(selectedRPM) RPM 固定转速运行")
-                            : "只读监测模式（特权助手未就绪）",
+                            : "仅监测模式（需先启用后台服务）",
                         systemImage: canControl ? "gauge.with.needle.fill" : "lock.fill"
                     )
                 }
@@ -463,7 +465,7 @@ public struct ThermalControlAndCurveSectionView: View {
                 Spacer()
 
                 Label(
-                    "核心热点 ≥ 100°C 自动全速兜底保护，绝不停转",
+                    "核心温度 ≥ 100°C 自动全速降温，绝不停转",
                     systemImage: "checkmark.shield.fill"
                 )
                 .font(.caption2)
@@ -555,7 +557,7 @@ public struct ThermalControlAndCurveSectionView: View {
                                     )
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(FormaPressableButtonStyle())
                         .disabled(appState.isApplyingThermalMode)
                     }
                 }
@@ -593,7 +595,7 @@ public struct ThermalControlAndCurveSectionView: View {
                                         in: Capsule()
                                     )
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(FormaPressableButtonStyle())
                                 .disabled(appState.isApplyingThermalMode)
                             }
                         }
@@ -674,7 +676,7 @@ public struct ThermalControlAndCurveSectionView: View {
                                 Circle()
                                     .fill(Color.green)
                                     .frame(width: 6, height: 6)
-                                Text("平滑驱动温度：")
+                                Text("控速参考温度：")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                                 Text(String(format: "%.1f°C", drivingTemp))
@@ -693,7 +695,7 @@ public struct ThermalControlAndCurveSectionView: View {
                                 Circle()
                                     .fill(Color.orange.opacity(0.8))
                                     .frame(width: 6, height: 6)
-                                Text(String(format: "瞬时最高热点 %.1f°C（仅作过温红线兜底）", instantPeak))
+                                Text(String(format: "最高核心温度 %.1f°C", instantPeak))
                                     .font(.caption2.monospacedDigit())
                                     .foregroundStyle(.secondary)
                             }
@@ -745,7 +747,7 @@ public struct ThermalControlAndCurveSectionView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "chart.xyaxis.line")
                         .foregroundStyle(.secondary)
-                    Text("高级：多点温控曲线画布、降温滞回与红线精调")
+                    Text("高级：多点调速曲线与防波动微调")
                         .font(.caption.weight(.semibold))
                     Spacer()
                 }
@@ -973,7 +975,7 @@ public struct ThermalControlAndCurveSectionView: View {
             HStack(spacing: 18) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text("降温滞回防抖死区")
+                        Text("降温缓冲区间（防反复跳动）")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Spacer()
@@ -996,7 +998,7 @@ public struct ThermalControlAndCurveSectionView: View {
 
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text("超温紧急满速红线（盯死瞬时峰值）")
+                        Text("高温强制全速阈值")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Spacer()
@@ -1042,7 +1044,7 @@ public struct ThermalControlAndCurveSectionView: View {
                         appState.saveCurrentDraftCustomCurve(andActivate: true)
                     } label: {
                         Label(
-                            canControl ? "保存并立即下发曲线" : "只读监测模式",
+                            canControl ? "保存并立即启用" : "仅监测模式",
                             systemImage: canControl ? "bolt.fill" : "lock.fill"
                         )
                     }
@@ -1052,18 +1054,23 @@ public struct ThermalControlAndCurveSectionView: View {
 
                     if editor.customCurves.contains(where: { $0.id == editor.draftID }) {
                         if editor.pendingDeleteCurveID == editor.draftID {
-                            Button("确认删除此曲线") {
-                                appState.deleteCustomThermalCurve(id: editor.draftID)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(.red)
-                            .controlSize(.small)
+                            HStack(spacing: 6) {
+                                Button("确认删除此曲线") {
+                                    appState.deleteCustomThermalCurve(id: editor.draftID)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(.red)
+                                .controlSize(.small)
 
-                            Button("取消") {
+                                Button("取消") {
+                                    editor.pendingDeleteCurveID = nil
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                            .onExitCommand {
                                 editor.pendingDeleteCurveID = nil
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
                         } else {
                             Button("删除曲线") {
                                 editor.pendingDeleteCurveID = editor.draftID
@@ -1128,7 +1135,7 @@ public struct ThermalControlAndCurveSectionView: View {
                             minimumSafeRPM: safeMinRPM,
                             maximumSafeRPM: safeMaxRPM
                         )
-                        let labelStr = step == 0 ? "\(rpmVal) (F0Mn)" : "\(rpmVal)"
+                        let labelStr = step == 0 ? "\(rpmVal) 最低" : "\(rpmVal)"
                         context.draw(
                             Text(labelStr)
                                 .font(.system(size: 9.5, weight: step == 0 ? .semibold : .regular).monospacedDigit())
@@ -1373,22 +1380,22 @@ public struct ThermalControlAndCurveSectionView: View {
     private func helperBadgeTitle(for status: HelperStatus) -> String {
         switch status {
         case .connected:
-            return "已连接 · 看门狗护航中"
+            return "已启用 · 安全保护中"
         case .registeredDisconnected:
-            return "已注册就绪（按需连接）"
+            return "已就绪（按需连接）"
         case .requiresApproval:
             return "等待系统设置批准"
         case .notInstalled:
-            return "未注册（只读监测模式）"
+            return "未启用（仅监测温度）"
         case .unsupported:
-            return "当前签名环境未内嵌守护进程"
+            return "当前环境不支持后台调速"
         }
     }
 
     private func helperBadgeTone(for status: HelperStatus) -> StatusPill.Tone {
         switch status {
         case .connected, .registeredDisconnected:
-            return .positive
+            return .neutral
         case .requiresApproval:
             return .warning
         case .notInstalled, .unsupported:
@@ -1399,15 +1406,15 @@ public struct ThermalControlAndCurveSectionView: View {
     private func helperDetailedExplanation(for status: HelperStatus) -> String {
         switch status {
         case .connected:
-            return "SMAppService 特权温控守护进程已通过双向代码签名鉴权建立 XPC 连接，每 2s 发送保活心跳；若主程序退出、休眠或传感器异常将 100% 自动写回原生 SMC 自动控制。"
+            return "后台调速服务已安全连接；若应用退出、系统休眠或触发高温保护，会自动交还 macOS 原生温控。"
         case .registeredDisconnected:
-            return "特权温控守护进程已在系统注册就绪（当前处于原生自动温控，保持零 XPC 常驻连接）；切换预设、曲线或固定转速时将自动建立鉴权会话。"
+            return "后台调速服务已在系统就绪（当前遵循系统自动温控，不常驻连接）；开启智能温控或定速时会自动激活。"
         case .requiresApproval:
-            return "守护进程已提交注册，但需您在「系统设置 → 通用 → 登录项与扩展」中批准 FORMA 后台权限；批准前严格保持只读监测模式。"
+            return "已在系统登记后台调速服务，需在「系统设置 → 通用 → 登录项与扩展」中允许 FORMA，未批准前仅读取温度。"
         case .notInstalled:
-            return "主进程严禁直接写 SMC。当前尚未注册 SMAppService 特权温控助手，处于 100% 安全的只读监测模式；点击下方按钮完成注册后即可启用智能温控与固定转速。"
+            return "为了保护硬件安全，仅通过独立后台服务调整风扇转速。点击下方按钮启用后即可体验智能温控与定速功能。"
         case .unsupported:
-            return "当前运行包未包含签名 LaunchDaemon 守护进程载体，已自动锁定为只读监测模式，绝不提供无效的假调速。"
+            return "当前运行方式未包含受签名的后台调速服务，已安全锁定为只读监测温度。"
         }
     }
 }

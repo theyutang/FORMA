@@ -314,9 +314,9 @@ extension FormaAppState {
         let thrmActive = needsThermalMenuBarSampling
         if !sysActive && !thrmActive {
             if enabledMenuBarMetrics.contains(.sleepGuardBadge) {
-                return "严格 0 轮询（纯事件驱动）"
+                return "仅按事件显示（无后台占用）"
             }
-            return "严格 0 轮询（后台休眠）"
+            return "省电待机（无后台占用）"
         }
         var parts: [String] = []
         if sysActive {
@@ -328,10 +328,10 @@ extension FormaAppState {
             if mask.contains(.gpu) { names.append("GPU") }
             if mask.contains(.diskIO) { names.append("磁盘") }
             if mask.contains(.battery) { names.append("电池") }
-            parts.append("系统掩码 \(names.joined(separator: "/"))")
+            parts.append("正在监控 \(names.joined(separator: "、"))")
         }
         if thrmActive {
-            parts.append("温控 5s 轻采")
+            parts.append("温控每 5 秒刷新")
         }
         return parts.joined(separator: " + ")
     }

@@ -49,13 +49,13 @@ public enum SamplingMode: String, Codable, Sendable, Equatable, CaseIterable {
     public var displayName: String {
         switch self {
         case .idle:
-            return "空闲（零轮询）"
+            return "空闲省电（零后台占用）"
         case .menuBarVisible:
-            return "菜单栏低频"
+            return "状态栏低功耗监控"
         case .popoverOpen:
-            return "弹窗开启"
+            return "控制弹窗开启"
         case .detailWindowOpen:
-            return "主控制台开启"
+            return "控制台窗口开启"
         }
     }
 }
