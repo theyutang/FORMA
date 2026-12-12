@@ -4,6 +4,7 @@
 
 **原生态、轻量、零模拟的 macOS 统一硬件控制中心**
 
+[![Version](https://img.shields.io/badge/Version-0.2.0-green.svg)](#版本与更新日志)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](./LICENSE)
 [![Platform: macOS 15+](https://img.shields.io/badge/macOS-15.0%2B%20%7C%2026%2B%20Liquid%20Glass-black.svg)](#技术栈与系统要求)
 [![Swift 6](https://img.shields.io/badge/Swift-6.0%20Strict%20Concurrency-F05138.svg)](#技术栈与系统要求)
@@ -44,7 +45,7 @@
 
 ### 显示器硬件控制（`FormaDisplay`）
 - **真硬件 DDC/CI 控制**：基于 Apple Silicon `IOAVService`（`DCPAVServiceProxy`）直接读写外接显示器亮度（`0x10`）、硬件音量（`0x62`）、静音（`0x8D`）与输入源（`0x60`）。
-- **原生媒体键接管与 Liquid Glass OSD**：独立后台 `CFRunLoop` 线程上的 `.cgSessionEventTap` 拦截亮度与音量按键，配合实时无缓存 `AXIsProcessTrusted()` 权限看门狗，断权即自毁，杜绝全局点击假死。
+- **原生媒体键接管与桌面 OSD**：独立后台 `CFRunLoop` 线程上的 `.cgSessionEventTap` 拦截亮度与音量按键，配合实时无缓存 `AXIsProcessTrusted()` 权限看门狗，断权即自毁，杜绝全局点击假死；桌面悬浮调节条（OSD）采用随系统深浅色与高对比度模式自适应的原生单色样式。
 - **反回弹并发控制与可选超暗模式**：拖拽节流 + 释放后防回弹锁；默认纯硬件调节，设置中可选开启 `0%` 硬件背光下探后的软件超暗遮罩。
 
 ### 音频与单应用独立混音（`FormaAudio`）
@@ -53,9 +54,9 @@
 - **原生零锁单应用音量（`CATapDescription`）**：应用维持 `100%` 未静音时零 Tap 挂载、零 CPU 开销；仅在衰减或静音时按需挂载，支持蓝牙 AVRCP 7-bit 节流与一键复位。
 
 ### 温度监控与特权风扇控制（`FormaThermal` + `FormaThermalHelper`）
-- **AppleSMC + IOHID 实时遥测**：区分 CPU / GPU / 内存 / 电源传感器的均值与热点温度，以及风扇真实转速范围 `[F0Mn, F0Mx]`。
+- **AppleSMC + IOHID 实时遥测**：汇总展示 `CPU` / `GPU` / `SoC` / `SSD` 温度及风扇真实转速范围 `[F0Mn, F0Mx]`，支持「核心均温（默认）」与「核心峰值」两种控速口径。
 - **特权 XPC 隔离与硬件死线**：默认纯只读安全启动；主动调速强制经 `SMAppService.daemon` 独立特权 Helper 执行（调用方 `auditToken` 签名校验、严格钳位至硬件 `[F0Mn, F0Mx]` 绝不停转、`5s` 心跳/断连/休眠/高温看门狗自动回退系统自动温控）。
-- **四种模式 + 渐进/定速策略**：支持「系统自动」「多档预设」「自定义曲线（支持单调约束、回落迟滞与 `105°C` 应急满速红线）」以及「固定转速（立即切达 + 50 RPM 步进）」；预设切换采用双阶段渐进滑行与三档线性滤波，避免转速抽风。
+- **四键快切与平滑/定速策略**：支持「系统自动」「积极散热 / 高负载开发两档预设」「自定义曲线（支持单调约束、回落迟滞与 `105°C` 应急满速红线）」以及「固定转速（立即切达 + 50 RPM 步进）」；预设切换采用两阶段渐进滑行与三档线性滤波，避免转速抽风。
 
 ### 系统看板、外设与防休眠（`FormaSystem`）
 - **轻量性能指标**：Apple Silicon P-Core / E-Core 分簇占用率、内存压力与实时网络上下行速率（支持顶部菜单栏 9 种指标、3 套零抖动等宽外观方案）。
@@ -97,7 +98,7 @@ FORMA/
 
 ## 技术栈与系统要求
 
-- **系统要求**：macOS 15.0 Sequoia 及以上（在 macOS 26 / Tahoe 及以上自动渐进启用原生 Liquid Glass 材质）
+- **系统要求**：macOS 15.0 Sequoia 及以上（在 macOS 26 / Tahoe 及以上自动渐进启用原生 Liquid Glass 材质），支持标准 `⌘,` 快捷键打开控制台与设置。
 - **硬件支持**：Apple Silicon Mac（支持 Intel/Universal 扩展；无电池、无风扇、无音频输入或不支持 DDC 的机型/显示器将自动降级或隐藏对应模块）
 - **工具链**：Swift 6.0+ / Xcode（含 Swift Testing，不依赖任何第三方网络或 UI 库）
 
@@ -139,3 +140,20 @@ open .build/FORMA.app
 - **品牌名称与视觉资产保留（GPLv3 §7 附加条款）**：`LICENSE` 中的源码授权**不包含**对项目名称 **`FORMA`**、菜单栏四宫格 Bento 品牌标志（`MenuBarBrandIcon`）以及应用图标（`Resources/AppIcon.icns`）的商标或商业复用授权。任何第三方公开衍生/分发版本**必须修改应用名称、Bundle Identifier 与应用图标**，不得以 `FORMA` 或“官方版/马甲版”名义上架、分发或误导用户。
 
 如发现闭源商用、换皮马甲包或未履行 GPLv3 源码公开义务的分发行为，版权人保留依据 GPLv3 终止授权并依法维权的权利。更多安全说明请查看 [SECURITY.md](./SECURITY.md)。
+
+---
+
+## 版本与更新日志
+
+### `v0.2.0`（2026-12-12）
+
+- **音频与键盘按键协同修复**：在蓝牙音箱与外接 HDMI 显示器之间切换默认输出设备时，自动校验系统默认输出音频类型并实时重算热键监听条件，解决切回 HDMI 音频后键盘音量键失灵的问题。
+- **桌面 OSD 与控制台 HIG 对齐**：
+  - 桌面悬浮亮度/音量条改为随系统明暗与高对比度自适应的 macOS 原生黑白单色样式。
+  - 修复控制台详情页横向溢出及 `ScrollView` 布局循环跳动问题，统一全卡片对齐与开关排版。
+  - 接入 `⌘,` 打开设置窗口、确认框支持 `Esc` 取消，技术诊断参数收敛进默认折叠区，全界面文案通俗化整理。
+- **温控面板精简**：移除与原生自动控温高度重合的「静音均衡」预设（历史场景或请求自动无感回落系统自动），菜单栏弹窗精简为「自动 / 积极 / 高载 / 定速」四键，温控读数卡片标签统一为 `CPU` / `GPU` / `SoC` / `SSD`。
+
+### `v0.1.0`（2026-12-11）
+
+- 首个 GPLv3 公开版本：包含显示硬件 DDC/CI、CoreAudio 与 `CATapDescription` 单应用调音、AppleSMC 只读与特权 XPC 风扇曲线控制、系统多指标顶栏监控及 Smart Scenes 跨模块场景引擎。
