@@ -272,7 +272,7 @@ struct ThermalSilkyStabilityRegressionTests {
         // 3. Emergency overheat (>= 100°C) bypasses soft-start and jumps IMMEDIATELY to F0Mx (4900 RPM)!
         await helper.clearWrittenTargets()
         backend.lock.withLock { $0.cpuCelsius = 102.0 }
-        try await module.setMode(.preset("静音均衡"))
+        try await module.setMode(.preset("积极散热"))
         #expect(await helper.writtenTargets.first == 4900)
 
         await helper.clearWrittenTargets()
@@ -628,31 +628,31 @@ struct ThermalSilkyStabilityRegressionTests {
         _ = try await module.readSnapshot()
         #expect(await helper.writtenTargets == [2260 + ThermalSmoothingProfile.balanced.maxStepUpRPM])
 
-        // 3. Switch from high physical RPM (4000) to 静音均衡 at 50°C (target 1000 RPM) -> descends at -120 RPM/0.5s (gentler than +200 up!)
+        // 3. Switch from high physical RPM (4000) to 积极散热 at 48°C (target 1390 RPM) -> descends at -180 RPM/0.5s (gentler than +300 up!)
         await helper.clearWrittenTargets()
         backend.lock.withLock { state in
-            state.cpuCelsius = 50.0
+            state.cpuCelsius = 48.0
             state.currentRPM = 4000
         }
-        try await module.setMode(.preset("静音均衡"))
-        #expect(await helper.writtenTargets == [3880])
+        try await module.setMode(.preset("积极散热"))
+        #expect(await helper.writtenTargets == [3820])
 
         virtualUptime.withLock { $0 += 0.5 }
         _ = try await module.readSnapshot()
-        #expect(await helper.writtenTargets == [3880, 3760])
+        #expect(await helper.writtenTargets == [3820, 3640])
 
-        // 4. Switch from low physical RPM (1200) to 积极散热 at 74°C (target ~3730 RPM) -> rises at +300 RPM/0.5s!
+        // 4. Switch from low physical RPM (1200) to 高负载开发 at 74°C (target ~4461 RPM) -> rises at +400 RPM/0.5s!
         await helper.clearWrittenTargets()
         backend.lock.withLock { state in
             state.cpuCelsius = 74.0
             state.currentRPM = 1200
         }
-        try await module.setMode(.preset("积极散热"))
-        #expect(await helper.writtenTargets == [1500])
+        try await module.setMode(.preset("高负载开发"))
+        #expect(await helper.writtenTargets == [1600])
 
         virtualUptime.withLock { $0 += 0.5 }
         _ = try await module.readSnapshot()
-        #expect(await helper.writtenTargets == [1500, 1800])
+        #expect(await helper.writtenTargets == [1600, 2000])
 
         await module.stop()
     }
@@ -701,19 +701,19 @@ struct ThermalSilkyStabilityRegressionTests {
         #expect(await helper.writtenTargets == [2100 - ThermalSmoothingProfile.balanced.maxStepDownRPM])
 
         // 2. Timeout cap (15.0s):
-        // Switch to 静音均衡 from 4900 RPM at 50°C (target 1000) -> Step 0 drops by -120 to 4780.
+        // Switch to 积极散热 from 4900 RPM at 48°C (target 1390) -> Step 0 drops by -180 to 4720.
         await helper.clearWrittenTargets()
         backend.lock.withLock { state in
-            state.cpuCelsius = 50.0
+            state.cpuCelsius = 48.0
             state.currentRPM = 4900
         }
-        try await module.setMode(.preset("静音均衡"))
-        #expect(await helper.writtenTargets == [4780])
+        try await module.setMode(.preset("积极散热"))
+        #expect(await helper.writtenTargets == [4720])
 
-        // Advance past 15.0s transition timeout -> transition expires and next tick drops by steady-state -95 (NOT -120)!
+        // Advance past 15.0s transition timeout -> transition expires and next tick drops by steady-state -95 (NOT -180)!
         virtualUptime.withLock { $0 += 15.5 }
         _ = try await module.readSnapshot()
-        #expect(await helper.writtenTargets == [4780, 4780 - ThermalSmoothingProfile.balanced.maxStepDownRPM])
+        #expect(await helper.writtenTargets == [4720, 4720 - ThermalSmoothingProfile.balanced.maxStepDownRPM])
 
         // 3. Redundant click on the SAME already-active steady-state preset MUST NOT trigger accelerated transition!
         await helper.clearWrittenTargets()
@@ -721,14 +721,21 @@ struct ThermalSilkyStabilityRegressionTests {
             state.cpuCelsius = 88.0
             state.currentRPM = 1200
         }
-        // Re-clicking 静音均衡 while already in steady-state 静音均衡:
-        // Preserves EMA & steady-state limiter (no +200 transition jump!).
+        // Re-clicking 积极散热 while already in steady-state 积极散热:
+        // Preserves EMA & steady-state limiter (no +300 transition jump!).
         virtualUptime.withLock { $0 += 2.0 }
-        try await module.setMode(.preset("静音均衡"))
+        try await module.setMode(.preset("积极散热"))
         let redundantWrite = try #require(await helper.writtenTargets.first)
-        // Since previous applied target was 4685 (high) and EMA was around 50 -> ~60°C (target ~1500),
-        // steady-state drops at most maxStepDownRPM (95) from 4685 -> 4590 (NOT restarting from 1200 or jumping by transition step)!
-        #expect(redundantWrite == 4685 - ThermalSmoothingProfile.balanced.maxStepDownRPM)
+        // Since previous applied target was 4625 (high) and EMA was around 48 -> ~60°C (target ~2248),
+        // steady-state drops at most maxStepDownRPM (95) from 4625 -> 4530 (NOT restarting from 1200 or jumping by transition step)!
+        #expect(redundantWrite == 4625 - ThermalSmoothingProfile.balanced.maxStepDownRPM)
+
+        // 4. Legacy removed silent preset requests fall back cleanly to systemAuto
+        try await module.setMode(.preset("静音均衡"))
+        let migratedSnapshot = await module.currentSnapshot()
+        #expect(migratedSnapshot.mode == .systemAuto)
+        try await module.setMode(.preset("preset.silent_balanced"))
+        #expect(await module.currentSnapshot().mode == .systemAuto)
 
         await module.stop()
     }

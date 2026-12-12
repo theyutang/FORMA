@@ -158,7 +158,7 @@ struct ThermalSafetyAndCurveTests {
         #expect(emergencyEval.target.effectiveRPM == m4MaxRPM)
 
         // Built-in Phase 2 presets always produce safe [F0Mn, F0Mx] outputs across full temperature sweep
-        for preset in [FanCurveProfile.silentBalanced, .activeCooling, .maxPerformance] {
+        for preset in [FanCurveProfile.activeCooling, .maxPerformance] {
             for temp in stride(from: 25.0, through: 105.0, by: 10.0) {
                 let eval = try preset.evaluate(
                     currentCelsius: temp,
@@ -291,20 +291,20 @@ struct ThermalSafetyAndCurveTests {
 
     @Test("FanModeTransitionRamp defines preset-tuned asymmetric glides, maps custom curves, and decodes legacy JSON")
     func modeTransitionRampProfilesAndLimiterBehavior() throws {
-        // 1. Built-in presets carry distinct ordered transition ramps (up faster than down, silent < active < max)
-        let silent = try #require(FanCurveProfile.silentBalanced.transitionRamp)
+        // 1. Transition ramps stay strictly ordered (up faster than down, gentle < active < max)
+        let gentle = FanModeTransitionRamp.silentBalanced
         let active = try #require(FanCurveProfile.activeCooling.transitionRamp)
         let maxPerf = try #require(FanCurveProfile.maxPerformance.transitionRamp)
 
-        #expect(silent.maxStepUpRPM == 200 && silent.maxStepDownRPM == 120)
+        #expect(gentle.maxStepUpRPM == 200 && gentle.maxStepDownRPM == 120)
         #expect(active.maxStepUpRPM == 300 && active.maxStepDownRPM == 180)
         #expect(maxPerf.maxStepUpRPM == 400 && maxPerf.maxStepDownRPM == 220)
-        #expect(silent.maxStepUpRPM < active.maxStepUpRPM && active.maxStepUpRPM < maxPerf.maxStepUpRPM)
-        #expect(silent.maxStepDownRPM < silent.maxStepUpRPM)
+        #expect(gentle.maxStepUpRPM < active.maxStepUpRPM && active.maxStepUpRPM < maxPerf.maxStepUpRPM)
+        #expect(gentle.maxStepDownRPM < gentle.maxStepUpRPM)
         #expect(active.maxStepDownRPM < active.maxStepUpRPM)
         #expect(maxPerf.maxStepDownRPM < maxPerf.maxStepUpRPM)
-        #expect(silent.minWriteIntervalSeconds < 0.5)
-        #expect(silent.maxDurationSeconds == 15.0)
+        #expect(gentle.minWriteIntervalSeconds < 0.5)
+        #expect(gentle.maxDurationSeconds == 15.0)
 
         // 2. Custom curves without explicit transitionRamp follow user's global smoothing profile
         let custom = try FanCurveProfile.makeGuidedCurve(

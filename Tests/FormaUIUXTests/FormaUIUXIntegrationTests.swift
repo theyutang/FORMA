@@ -698,7 +698,7 @@ struct FormaUIUXIntegrationTests {
 
         // 4. P1-4 & P2-3: Thermal curve NaN guards, preset auto-promote on rename/sensor change, and readable displayTitle
         let curveEditor = ThermalCurveEditorState()
-        let initialPreset = curveEditor.builtInPresets[1] // 积极散热 ("preset.active_cooling")
+        let initialPreset = curveEditor.builtInPresets[0] // 积极散热 ("preset.active_cooling")
         curveEditor.loadDescriptor(initialPreset)
         #expect(curveEditor.isViewingBuiltInPreset == true)
 

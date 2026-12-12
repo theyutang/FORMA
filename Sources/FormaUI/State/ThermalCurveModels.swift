@@ -50,20 +50,6 @@ public struct ThermalCurveDescriptor: Identifiable, Codable, Sendable, Equatable
     public static var builtInPresetsFallback: [ThermalCurveDescriptor] {
         [
             ThermalCurveDescriptor(
-                id: "preset.silent_balanced",
-                name: "静音均衡",
-                isBuiltInPreset: true,
-                sensorCategory: .cpu,
-                points: [
-                    ThermalCurvePointItem(celsius: 52.0, speedRatio: 0.0),
-                    ThermalCurvePointItem(celsius: 66.0, speedRatio: 0.22),
-                    ThermalCurvePointItem(celsius: 78.0, speedRatio: 0.58),
-                    ThermalCurvePointItem(celsius: 90.0, speedRatio: 1.0)
-                ],
-                hysteresisCelsius: 3.0,
-                emergencyThresholdCelsius: 100.0
-            ),
-            ThermalCurveDescriptor(
                 id: "preset.active_cooling",
                 name: "积极散热",
                 isBuiltInPreset: true,
@@ -135,8 +121,6 @@ public struct ThermalCurveDescriptor: Identifiable, Codable, Sendable, Equatable
 
     public var builtInTagline: String {
         switch id {
-        case "preset.silent_balanced":
-            return "日常安静无声，持续中高载再缓缓提速"
         case "preset.active_cooling":
             return "温和微风循环，日常主力兼顾凉爽与静音"
         case "preset.max_performance":
@@ -411,7 +395,7 @@ public final class ThermalCurveEditorState {
     public var guidedBaseSpeedRatio: Double = 0.0
 
     public var draftID: String = "custom.default"
-    public var draftName: String = "我的静音开发曲线"
+    public var draftName: String = "我的自定义曲线"
     public var isViewingBuiltInPreset: Bool = false
     public var draftSensorCategory: ThermalSensorCategory = .cpu
     public var draftPoints: [ThermalCurvePointItem] = [

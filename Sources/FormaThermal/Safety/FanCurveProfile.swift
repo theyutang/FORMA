@@ -363,22 +363,6 @@ public struct FanCurveProfile: Identifiable, Codable, Sendable, Equatable, Hasha
         )
     }
 
-    public static var silentBalanced: FanCurveProfile {
-        try! FanCurveProfile(
-            id: "preset.silent_balanced",
-            name: "静音均衡",
-            sensorCategory: .cpu,
-            points: [
-                FanCurvePoint(celsius: 52.0, speedRatio: 0.0),
-                FanCurvePoint(celsius: 66.0, speedRatio: 0.22),
-                FanCurvePoint(celsius: 78.0, speedRatio: 0.58),
-                FanCurvePoint(celsius: 90.0, speedRatio: 1.0)
-            ],
-            hysteresisCelsius: 3.0,
-            transitionRamp: .silentBalanced
-        )
-    }
-
     public static var activeCooling: FanCurveProfile {
         try! FanCurveProfile(
             id: "preset.active_cooling",

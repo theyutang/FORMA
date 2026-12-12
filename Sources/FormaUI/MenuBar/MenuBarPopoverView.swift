@@ -758,7 +758,6 @@ public struct MenuBarPopoverView: View {
     @ViewBuilder
     private func popoverQuickFanControlStrip(snap: ThermalSnapshot, primaryFan: FanReading) -> some View {
         let isAuto = (snap.mode == .systemAuto)
-        let isSilent = isPopoverPresetActive("静音均衡", id: "preset.silent_balanced", in: snap.mode)
         let isActiveCool = isPopoverPresetActive("积极散热", id: "preset.active_cooling", in: snap.mode)
         let isMaxPerf = isPopoverPresetActive("高负载开发", id: "preset.max_performance", in: snap.mode)
         let isFixed: Bool = {
@@ -775,9 +774,6 @@ public struct MenuBarPopoverView: View {
             HStack(spacing: 4) {
                 popoverQuickFanButton(title: "自动", isSelected: isAuto, isNeutralSelection: true, activeColor: activeThermalTint) {
                     appState.applyThermalControlMode(.systemAuto)
-                }
-                popoverQuickFanButton(title: "静音", isSelected: isSilent, isNeutralSelection: false, activeColor: activeThermalTint) {
-                    appState.applyThermalControlMode(.preset("静音均衡"))
                 }
                 popoverQuickFanButton(title: "积极", isSelected: isActiveCool, isNeutralSelection: false, activeColor: activeThermalTint) {
                     appState.applyThermalControlMode(.preset("积极散热"))

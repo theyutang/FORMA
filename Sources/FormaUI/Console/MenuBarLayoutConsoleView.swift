@@ -259,7 +259,7 @@ public struct MenuBarLayoutConsoleView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("在弹窗温控卡片中显示快捷调速开关")
                         .font(.subheadline.weight(.semibold))
-                    Text("开启后可在菜单栏弹窗里直接切换「自动 / 静音 / 积极 / 高载 / 定速」或拖动固定转速（需硬件风扇与温控服务就绪）。")
+                    Text("开启后可在菜单栏弹窗里直接切换「自动 / 积极 / 高载 / 定速」或拖动固定转速（需硬件风扇与温控服务就绪）。")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

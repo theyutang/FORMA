@@ -204,7 +204,6 @@ public actor FormaThermalModule: FormaModule, ThermalControlling {
 
     public static var builtInPresets: [FanCurveProfile] {
         [
-            .silentBalanced,
             .activeCooling,
             .maxPerformance
         ]
@@ -538,6 +537,12 @@ public actor FormaThermalModule: FormaModule, ThermalControlling {
             }
             guard !isSystemSleeping else {
                 throw FormaError.moduleUnavailable(.thermal, reason: "系统处于休眠流程中，禁止开启手动风扇控速")
+            }
+            let trimmedPreset = presetIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmedPreset == "preset.silent_balanced" || trimmedPreset == "静音均衡" {
+                FormaLogger.thermal.info("Legacy silent preset (\(trimmedPreset, privacy: .public)) mapped to systemAuto")
+                try await restoreSystemAutoControl()
+                return
             }
             let resolvedCurve = try resolvePresetCurve(presetIdentifier)
             try await activateClosedLoopCurveControl(mode: mode, profile: resolvedCurve, isWakeRecovery: false)

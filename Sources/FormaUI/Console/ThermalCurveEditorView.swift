@@ -1352,8 +1352,6 @@ public struct ThermalControlAndCurveSectionView: View {
 
     private func presetSymbol(for presetID: String) -> String {
         switch presetID {
-        case "preset.silent_balanced":
-            return "leaf.fill"
         case "preset.active_cooling":
             return "wind"
         case "preset.max_performance":
