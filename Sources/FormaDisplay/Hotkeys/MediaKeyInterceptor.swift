@@ -144,12 +144,23 @@ private final class EventTapWorkerThread: Thread, @unchecked Sendable {
     }
 }
 
+private struct SwallowedBrightnessKey: Hashable, Sendable {
+    let origin: MediaKeyDeduplicator.EventOrigin
+    let isUp: Bool
+}
+
+private enum BrightnessRoute: Sendable, Equatable {
+    case passThrough
+    case intercept(displayID: UInt32?)
+}
+
 private struct TapRuntimeState: Sendable {
     var isModuleEnabled = false
     var hasVerifiedDualTrust = false
     var interceptBrightnessKeys = true
     var interceptVolumeKeys = true
     var deduplicator = MediaKeyDeduplicator(window: .milliseconds(50))
+    var swallowedBrightnessKeys: Set<SwallowedBrightnessKey> = []
 }
 
 private struct TapHardwareHandles: @unchecked Sendable {
@@ -166,22 +177,86 @@ private struct TapHardwareHandles: @unchecked Sendable {
 private final class MediaKeyCallbackRelay: @unchecked Sendable {
     let runtimeStateLock: OSAllocatedUnfairLock<TapRuntimeState>
     let hasControllableExternalDisplay: @Sendable () -> Bool
+    let resolveBrightnessTargetDisplayID: (@Sendable (CGPoint) -> UInt32?)?
     let resolveVolumeTargetDisplayID: @Sendable () -> UInt32?
+    let onVolumeKeyBypassed: @Sendable () -> Void
     let onMatchedCommand: @Sendable (MediaKeyCommand, String, UInt32?) -> Void
     let onTapDisabledBySystem: @Sendable () -> Void
 
     init(
         runtimeStateLock: OSAllocatedUnfairLock<TapRuntimeState>,
         hasControllableExternalDisplay: @escaping @Sendable () -> Bool,
+        resolveBrightnessTargetDisplayID: (@Sendable (CGPoint) -> UInt32?)?,
         resolveVolumeTargetDisplayID: @escaping @Sendable () -> UInt32?,
+        onVolumeKeyBypassed: @escaping @Sendable () -> Void,
         onMatchedCommand: @escaping @Sendable (MediaKeyCommand, String, UInt32?) -> Void,
         onTapDisabledBySystem: @escaping @Sendable () -> Void
     ) {
         self.runtimeStateLock = runtimeStateLock
         self.hasControllableExternalDisplay = hasControllableExternalDisplay
+        self.resolveBrightnessTargetDisplayID = resolveBrightnessTargetDisplayID
         self.resolveVolumeTargetDisplayID = resolveVolumeTargetDisplayID
+        self.onVolumeKeyBypassed = onVolumeKeyBypassed
         self.onMatchedCommand = onMatchedCommand
         self.onTapDisabledBySystem = onTapDisabledBySystem
+    }
+
+    func resolveBrightnessRoute(at cgLocation: CGPoint) -> BrightnessRoute {
+        if let resolveBrightnessTargetDisplayID {
+            if let displayID = resolveBrightnessTargetDisplayID(cgLocation) {
+                return .intercept(displayID: displayID)
+            }
+            return .passThrough
+        }
+        return hasControllableExternalDisplay() ? .intercept(displayID: nil) : .passThrough
+    }
+}
+
+private func handleBrightnessEvent(
+    event: CGEvent,
+    isUp: Bool,
+    isKeyDown: Bool,
+    origin: MediaKeyDeduplicator.EventOrigin,
+    label: String,
+    isFineStep: Bool,
+    brightnessInterceptionEnabled: Bool,
+    relay: MediaKeyCallbackRelay
+) -> Unmanaged<CGEvent>? {
+    let keyIdentity = SwallowedBrightnessKey(origin: origin, isUp: isUp)
+
+    if !isKeyDown {
+        let wasSwallowed = relay.runtimeStateLock.withLock { state in
+            state.swallowedBrightnessKeys.remove(keyIdentity) != nil
+        }
+        return wasSwallowed ? nil : Unmanaged.passUnretained(event)
+    }
+
+    guard brightnessInterceptionEnabled else {
+        relay.runtimeStateLock.withLock { state in
+            _ = state.swallowedBrightnessKeys.remove(keyIdentity)
+        }
+        return Unmanaged.passUnretained(event)
+    }
+
+    switch relay.resolveBrightnessRoute(at: event.location) {
+    case .passThrough:
+        relay.runtimeStateLock.withLock { state in
+            _ = state.swallowedBrightnessKeys.remove(keyIdentity)
+        }
+        return Unmanaged.passUnretained(event)
+
+    case let .intercept(targetDisplayID):
+        let accepted = relay.runtimeStateLock.withLock { state in
+            state.swallowedBrightnessKeys.insert(keyIdentity)
+            return state.deduplicator.shouldAccept(category: .brightness(isUp: isUp), origin: origin)
+        }
+        if accepted {
+            let cmd: MediaKeyCommand = isUp
+                ? .brightnessUp(fineStep: isFineStep)
+                : .brightnessDown(fineStep: isFineStep)
+            relay.onMatchedCommand(cmd, label, targetDisplayID)
+        }
+        return nil
     }
 }
 
@@ -219,27 +294,28 @@ private let mediaKeyEventTapCallback: CGEventTapCallBack = { _, type, event, use
         switch keyCode {
         case MediaKeyInterceptor.keyCodeBrightnessUpApple, MediaKeyInterceptor.keyCodeF15,
              MediaKeyInterceptor.keyCodeBrightnessDownApple, MediaKeyInterceptor.keyCodeF14:
-            guard snapshot.bri, relay.hasControllableExternalDisplay() else {
-                return Unmanaged.passUnretained(event)
-            }
-            if type == .keyDown {
-                let isUp = (keyCode == MediaKeyInterceptor.keyCodeBrightnessUpApple || keyCode == MediaKeyInterceptor.keyCodeF15)
-                let accepted = relay.runtimeStateLock.withLock { state in
-                    state.deduplicator.shouldAccept(category: .brightness(isUp: isUp), origin: .virtualKeyCode)
-                }
-                if accepted {
-                    let cmd: MediaKeyCommand = isUp
-                        ? .brightnessUp(fineStep: isFineStep)
-                        : .brightnessDown(fineStep: isFineStep)
-                    let label = keyCode == 144 ? "KeyCode 144(0x90)"
-                        : (keyCode == 145 ? "KeyCode 145(0x91)" : "KeyCode \(keyCode)")
-                    relay.onMatchedCommand(cmd, label, nil)
-                }
-            }
-            return nil
+            let isUp = (keyCode == MediaKeyInterceptor.keyCodeBrightnessUpApple || keyCode == MediaKeyInterceptor.keyCodeF15)
+            let label = keyCode == 144 ? "KeyCode 144(0x90)"
+                : (keyCode == 145 ? "KeyCode 145(0x91)" : "KeyCode \(keyCode)")
+            return handleBrightnessEvent(
+                event: event,
+                isUp: isUp,
+                isKeyDown: type == .keyDown,
+                origin: .virtualKeyCode,
+                label: label,
+                isFineStep: isFineStep,
+                brightnessInterceptionEnabled: snapshot.bri,
+                relay: relay
+            )
 
         case MediaKeyInterceptor.keyCodeVolumeUp, MediaKeyInterceptor.keyCodeVolumeDown, MediaKeyInterceptor.keyCodeMute:
-            guard snapshot.vol, let matchedAudioDisplayID = relay.resolveVolumeTargetDisplayID() else {
+            guard snapshot.vol else {
+                return Unmanaged.passUnretained(event)
+            }
+            guard let matchedAudioDisplayID = relay.resolveVolumeTargetDisplayID() else {
+                if type == .keyDown {
+                    relay.onVolumeKeyBypassed()
+                }
                 return Unmanaged.passUnretained(event)
             }
             if type == .keyDown {
@@ -291,25 +367,26 @@ private let mediaKeyEventTapCallback: CGEventTapCallBack = { _, type, event, use
 
     switch nxKeyType {
     case MediaKeyInterceptor.nxKeyBrightnessUp, MediaKeyInterceptor.nxKeyBrightnessDown:
-        guard snapshot.bri, relay.hasControllableExternalDisplay() else {
-            return Unmanaged.passUnretained(event)
-        }
-        if isKeyDown {
-            let isUp = (nxKeyType == MediaKeyInterceptor.nxKeyBrightnessUp)
-            let accepted = relay.runtimeStateLock.withLock { state in
-                state.deduplicator.shouldAccept(category: .brightness(isUp: isUp), origin: .nxSystemDefined)
-            }
-            if accepted {
-                let cmd: MediaKeyCommand = isUp
-                    ? .brightnessUp(fineStep: isFineStep)
-                    : .brightnessDown(fineStep: isFineStep)
-                relay.onMatchedCommand(cmd, "NX_SYSDEFINED(\(nxKeyType))", nil)
-            }
-        }
-        return nil
+        let isUp = (nxKeyType == MediaKeyInterceptor.nxKeyBrightnessUp)
+        return handleBrightnessEvent(
+            event: event,
+            isUp: isUp,
+            isKeyDown: isKeyDown,
+            origin: .nxSystemDefined,
+            label: "NX_SYSDEFINED(\(nxKeyType))",
+            isFineStep: isFineStep,
+            brightnessInterceptionEnabled: snapshot.bri,
+            relay: relay
+        )
 
     case MediaKeyInterceptor.nxKeySoundUp, MediaKeyInterceptor.nxKeySoundDown, MediaKeyInterceptor.nxKeyMute:
-        guard snapshot.vol, let matchedAudioDisplayID = relay.resolveVolumeTargetDisplayID() else {
+        guard snapshot.vol else {
+            return Unmanaged.passUnretained(event)
+        }
+        guard let matchedAudioDisplayID = relay.resolveVolumeTargetDisplayID() else {
+            if isKeyDown {
+                relay.onVolumeKeyBypassed()
+            }
             return Unmanaged.passUnretained(event)
         }
         if isKeyDown {
@@ -370,7 +447,9 @@ public final class MediaKeyInterceptor {
     private let isAccessibilityTrusted: @Sendable () -> Bool
     private let isInputMonitoringTrusted: @Sendable () -> Bool
     private let hasControllableExternalDisplay: @Sendable () -> Bool
+    private let resolveBrightnessTargetDisplayID: (@Sendable (CGPoint) -> UInt32?)?
     private let resolveVolumeTargetDisplayID: @Sendable () -> UInt32?
+    private let onVolumeKeyBypassed: @Sendable () -> Void
     private let onCommand: @Sendable (MediaKeyCommand, UInt32?) -> Void
     private let onStatusChanged: @Sendable (DisplayHotkeyStatus) -> Void
     private let accessibilityNotificationCenter: NotificationCenter
@@ -393,7 +472,9 @@ public final class MediaKeyInterceptor {
         isAccessibilityTrusted: @escaping @Sendable () -> Bool = { AXIsProcessTrusted() },
         isInputMonitoringTrusted: @escaping @Sendable () -> Bool = { CGPreflightListenEventAccess() },
         hasControllableExternalDisplay: @escaping @Sendable () -> Bool,
+        resolveBrightnessTargetDisplayID: (@Sendable (CGPoint) -> UInt32?)? = nil,
         resolveVolumeTargetDisplayID: @escaping @Sendable () -> UInt32?,
+        onVolumeKeyBypassed: @escaping @Sendable () -> Void = {},
         onCommand: @escaping @Sendable (MediaKeyCommand, UInt32?) -> Void,
         onStatusChanged: @escaping @Sendable (DisplayHotkeyStatus) -> Void = { _ in },
         accessibilityNotificationCenter: NotificationCenter = DistributedNotificationCenter.default(),
@@ -403,7 +484,9 @@ public final class MediaKeyInterceptor {
         self.isAccessibilityTrusted = isAccessibilityTrusted
         self.isInputMonitoringTrusted = isInputMonitoringTrusted
         self.hasControllableExternalDisplay = hasControllableExternalDisplay
+        self.resolveBrightnessTargetDisplayID = resolveBrightnessTargetDisplayID
         self.resolveVolumeTargetDisplayID = resolveVolumeTargetDisplayID
+        self.onVolumeKeyBypassed = onVolumeKeyBypassed
         self.onCommand = onCommand
         self.onStatusChanged = onStatusChanged
         self.accessibilityNotificationCenter = accessibilityNotificationCenter
@@ -498,6 +581,7 @@ public final class MediaKeyInterceptor {
             state.interceptVolumeKeys = nextConfig.interceptVolumeKeys
             if !canRunTap {
                 state.deduplicator.reset()
+                state.swallowedBrightnessKeys.removeAll()
             }
         }
 
@@ -607,6 +691,23 @@ public final class MediaKeyInterceptor {
         runtimeStateLock.withLock { $0.hasVerifiedDualTrust }
     }
 
+    /// Invokes the production `mediaKeyEventTapCallback` directly for unit tests without installing a WindowServer tap.
+    /// Returns `true` if the event was swallowed (`nil`), or `false` if passed through to macOS native.
+    internal func processEventViaCallbackForTesting(
+        type: CGEventType,
+        event: CGEvent,
+        onBeforeCallback: () -> Void = {},
+        onAfterCallback: () -> Void = {}
+    ) -> Bool {
+        let relay = ensureRelay()
+        let userInfo = Unmanaged.passUnretained(relay).toOpaque()
+        let dummyProxy = OpaquePointer(bitPattern: 0x1)!
+        onBeforeCallback()
+        defer { onAfterCallback() }
+        let result = mediaKeyEventTapCallback(dummyProxy, type, event, userInfo)
+        return result == nil
+    }
+
     // MARK: - Event-Driven TCC Revocation Watchdogs (Zero Polling Timers)
 
     private func installRevocationWatchdogsIfNeeded() {
@@ -704,7 +805,9 @@ public final class MediaKeyInterceptor {
         let created = MediaKeyCallbackRelay(
             runtimeStateLock: runtimeStateLock,
             hasControllableExternalDisplay: hasControllableExternalDisplay,
+            resolveBrightnessTargetDisplayID: resolveBrightnessTargetDisplayID,
             resolveVolumeTargetDisplayID: resolveVolumeTargetDisplayID,
+            onVolumeKeyBypassed: onVolumeKeyBypassed,
             onMatchedCommand: { [weak self] cmd, sourceDesc, preferredDisplayID in
                 Task { @MainActor [weak self] in
                     self?.dispatchCapturedCommand(
@@ -774,6 +877,7 @@ public final class MediaKeyInterceptor {
         runtimeStateLock.withLock { state in
             state.hasVerifiedDualTrust = false
             state.deduplicator.reset()
+            state.swallowedBrightnessKeys.removeAll()
         }
 
         let (tap, worker) = box.withLockUnchecked { state -> (CFMachPort?, EventTapWorkerThread?) in
