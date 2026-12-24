@@ -1,5 +1,57 @@
 import Foundation
 
+/// Stable internal primary keys and display-name helpers for built-in thermal presets.
+public enum ThermalPresetID: Sendable {
+    /// Active cooling preset (`"积极散热"`).
+    public static let activeCooling = "preset.active_cooling"
+    /// High-load development preset (`"高负载开发"`).
+    public static let maxPerformance = "preset.max_performance"
+    /// Deprecated legacy silent-balanced preset kept only for compatibility with historical configs and scenes.
+    /// The execution layer (`FormaThermal`) maps this preset back to `.systemAuto`.
+    public static let legacySilentBalanced = "preset.silent_balanced"
+
+    private static let activeCoolingDisplayName = "积极散热"
+    private static let maxPerformanceDisplayName = "高负载开发"
+    private static let legacySilentBalancedDisplayName = "静音均衡"
+
+    /// Normalizes legacy Chinese preset names (after trimming whitespace and newlines) to their canonical English IDs.
+    /// Unrecognized custom keys are returned trimmed as-is.
+    public static func canonicalID(for rawKey: String) -> String {
+        let trimmed = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch trimmed {
+        case activeCooling, activeCoolingDisplayName:
+            return activeCooling
+        case maxPerformance, maxPerformanceDisplayName:
+            return maxPerformance
+        case legacySilentBalanced, legacySilentBalancedDisplayName:
+            return legacySilentBalanced
+        default:
+            return trimmed
+        }
+    }
+
+    /// Resolves a preset ID or legacy Chinese preset name (after trimming whitespace and newlines) to its Chinese display name.
+    /// Unrecognized custom keys are returned trimmed as-is.
+    public static func displayName(for rawKey: String) -> String {
+        let trimmed = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch trimmed {
+        case activeCooling, activeCoolingDisplayName:
+            return activeCoolingDisplayName
+        case maxPerformance, maxPerformanceDisplayName:
+            return maxPerformanceDisplayName
+        case legacySilentBalanced, legacySilentBalancedDisplayName:
+            return legacySilentBalancedDisplayName
+        default:
+            return trimmed
+        }
+    }
+
+    /// Returns `true` when `rawKey` (after trimming whitespace and newlines) identifies the deprecated silent-balanced preset.
+    public static func isLegacySilentPreset(_ rawKey: String) -> Bool {
+        canonicalID(for: rawKey) == legacySilentBalanced
+    }
+}
+
 public enum ThermalControlMode: Codable, Sendable, Equatable, Hashable {
     case systemAuto
     case preset(String)
@@ -11,7 +63,7 @@ public enum ThermalControlMode: Codable, Sendable, Equatable, Hashable {
         case .systemAuto:
             return "系统自动温控"
         case let .preset(name):
-            return "预设：\(name)"
+            return "预设：\(ThermalPresetID.displayName(for: name))"
         case let .customCurve(name):
             return "自定义曲线：\(name)"
         case let .fixedRPM(rpm):
