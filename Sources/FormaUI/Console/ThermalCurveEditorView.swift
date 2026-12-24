@@ -1361,9 +1361,9 @@ public struct ThermalControlAndCurveSectionView: View {
         }
     }
 
-    private func isPresetModeActive(_ preset: ThermalCurveDescriptor) -> Bool {
+    func isPresetModeActive(_ preset: ThermalCurveDescriptor) -> Bool {
         if case let .preset(key) = snap.mode {
-            return key == preset.id || key == preset.name
+            return ThermalPresetID.canonicalID(for: key) == ThermalPresetID.canonicalID(for: preset.id)
         }
         return false
     }

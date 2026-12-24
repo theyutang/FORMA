@@ -1,4 +1,4 @@
-import FormaAutomation
+@testable import FormaAutomation
 import FormaCore
 import Foundation
 import Testing
@@ -307,5 +307,74 @@ struct SceneModelsAndRuleStoreTests {
         let persistedText = String(decoding: persistedJSON, as: UTF8.self)
         #expect(persistedText.contains(ThermalPresetID.activeCooling))
         #expect(persistedText.contains("\"积极散热\"") == false)
+    }
+
+    @Test("FIX-010: SceneActionExecutor normalizes unpersisted in-memory legacy silent and padded Chinese presets")
+    func inMemoryPresetNormalizationAndRestoreSystemAuto() async throws {
+        // 1. Unpersisted "静音均衡" while currently on active cooling -> maps to .systemAuto and calls restoreSystemAutoControl()
+        let thermal1 = MockThermalController(helperConnected: true)
+        try await thermal1.setMode(.preset(ThermalPresetID.activeCooling))
+        let setCallsBefore1 = await thermal1.setModeCalls.count
+
+        let silentScene = SmartScene(
+            name: "内存态静音均衡",
+            actions: [.setThermalMode(.preset("静音均衡"))]
+        )
+        let silentOutput = await SceneActionExecutor.execute(
+            scene: silentScene,
+            origin: .manual,
+            executedAt: Date(timeIntervalSince1970: 1_764_740_100),
+            displayController: nil,
+            audioController: nil,
+            thermalController: thermal1,
+            powerController: nil
+        )
+        #expect(silentOutput.report.actionResults.first?.outcome == .succeeded)
+        #expect(await thermal1.restoreAutoCallCount == 1)
+        #expect(await thermal1.setModeCalls.count == setCallsBefore1)
+        #expect(await thermal1.currentSnapshot().mode == .systemAuto)
+        #expect(silentOutput.capturedRevertSnapshot.thermalMode == .preset(ThermalPresetID.activeCooling))
+
+        // 2. Unpersisted padded "  静音均衡  " while already on .systemAuto -> idempotent no-op
+        let alreadyAutoOutput = await SceneActionExecutor.execute(
+            scene: SmartScene(name: "内存态静音幂等", actions: [.setThermalMode(.preset("  静音均衡  "))]),
+            origin: .manual,
+            executedAt: Date(timeIntervalSince1970: 1_764_740_101),
+            displayController: nil,
+            audioController: nil,
+            thermalController: thermal1,
+            powerController: nil
+        )
+        #expect(alreadyAutoOutput.report.actionResults.first?.outcome == .succeeded)
+        #expect(await thermal1.restoreAutoCallCount == 1)
+        #expect(await thermal1.setModeCalls.count == setCallsBefore1)
+
+        // 3. Unpersisted padded "  积极散热  " -> canonical English ID passed to setMode
+        let activeCoolOutput = await SceneActionExecutor.execute(
+            scene: SmartScene(name: "内存态积极散热", actions: [.setThermalMode(.preset("  积极散热  "))]),
+            origin: .manual,
+            executedAt: Date(timeIntervalSince1970: 1_764_740_102),
+            displayController: nil,
+            audioController: nil,
+            thermalController: thermal1,
+            powerController: nil
+        )
+        #expect(activeCoolOutput.report.actionResults.first?.outcome == .succeeded)
+        #expect(await thermal1.setModeCalls.last == .preset(ThermalPresetID.activeCooling))
+        #expect(await thermal1.currentSnapshot().mode == .preset(ThermalPresetID.activeCooling))
+
+        // 4. Re-running padded "  积极散热  " while already on canonical ID -> idempotent no-op
+        let setCallsAfterActive = await thermal1.setModeCalls.count
+        let redundantOutput = await SceneActionExecutor.execute(
+            scene: SmartScene(name: "内存态积极散热幂等", actions: [.setThermalMode(.preset("  积极散热  "))]),
+            origin: .manual,
+            executedAt: Date(timeIntervalSince1970: 1_764_740_103),
+            displayController: nil,
+            audioController: nil,
+            thermalController: thermal1,
+            powerController: nil
+        )
+        #expect(redundantOutput.report.actionResults.first?.outcome == .succeeded)
+        #expect(await thermal1.setModeCalls.count == setCallsAfterActive)
     }
 }

@@ -1,5 +1,5 @@
 import FormaCore
-import FormaUI
+@testable import FormaUI
 import Foundation
 import Testing
 
@@ -1258,5 +1258,65 @@ struct UIStateHardeningRegressionTests {
         #expect(fallbackIDs == [ThermalPresetID.activeCooling, ThermalPresetID.maxPerformance])
 
         appState.prepareForSystemTermination()
+    }
+
+    @Test("FIX-010: ThermalControlAndCurveSectionView.isPresetModeActive normalizes legacy Chinese names, whitespace, and English IDs")
+    @MainActor
+    func curveEditorPresetActiveMatchingNormalizesIDsAndNames() {
+        let (defaults, suite) = makeIsolatedDefaults("preset-active-match")
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let appState = FormaAppState(userDefaults: defaults)
+        defer { appState.prepareForSystemTermination() }
+
+        let view = ThermalControlAndCurveSectionView(appState: appState, isConfirmedFanless: false)
+        let activeCoolPreset = ThermalCurveDescriptor.builtInPresetsFallback[0]
+        let maxPerfPreset = ThermalCurveDescriptor.builtInPresetsFallback[1]
+        let legacyIDPreset = ThermalCurveDescriptor(
+            id: "积极散热",
+            name: "积极散热",
+            isBuiltInPreset: true,
+            points: activeCoolPreset.points
+        )
+
+        func setMode(_ mode: ThermalControlMode) {
+            appState.applyIncomingThermalSnapshot(
+                ThermalSnapshot(sensors: [], fans: [], mode: mode, helperStatus: .connected)
+            )
+        }
+
+        for matchingActiveKey in [
+            ThermalPresetID.activeCooling,
+            "积极散热",
+            "  积极散热  ",
+            "  \(ThermalPresetID.activeCooling)\n"
+        ] {
+            setMode(.preset(matchingActiveKey))
+            #expect(view.isPresetModeActive(activeCoolPreset) == true)
+            #expect(view.isPresetModeActive(legacyIDPreset) == true)
+            #expect(view.isPresetModeActive(maxPerfPreset) == false)
+        }
+
+        for matchingMaxKey in [
+            ThermalPresetID.maxPerformance,
+            "高负载开发",
+            "\t高负载开发  "
+        ] {
+            setMode(.preset(matchingMaxKey))
+            #expect(view.isPresetModeActive(maxPerfPreset) == true)
+            #expect(view.isPresetModeActive(activeCoolPreset) == false)
+        }
+
+        for nonMatchingMode in [
+            ThermalControlMode.preset("静音均衡"),
+            ThermalControlMode.preset(ThermalPresetID.legacySilentBalanced),
+            ThermalControlMode.systemAuto,
+            ThermalControlMode.customCurve(ThermalPresetID.activeCooling),
+            ThermalControlMode.fixedRPM(2000)
+        ] {
+            setMode(nonMatchingMode)
+            #expect(view.isPresetModeActive(activeCoolPreset) == false)
+            #expect(view.isPresetModeActive(maxPerfPreset) == false)
+        }
     }
 }

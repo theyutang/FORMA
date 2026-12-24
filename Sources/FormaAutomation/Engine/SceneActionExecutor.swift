@@ -635,7 +635,11 @@ enum SceneActionExecutor {
             guard let cleaned = nonEmptyTrimmed(name) else {
                 return .failed(reason: "温控预设名称不能为空")
             }
-            normalizedMode = .preset(cleaned)
+            if ThermalPresetID.isLegacySilentPreset(cleaned) {
+                normalizedMode = .systemAuto
+            } else {
+                normalizedMode = .preset(ThermalPresetID.canonicalID(for: cleaned))
+            }
         case let .customCurve(name):
             guard let cleaned = nonEmptyTrimmed(name) else {
                 return .failed(reason: "自定义温控曲线名称不能为空")
@@ -664,7 +668,11 @@ enum SceneActionExecutor {
         }
 
         do {
-            try await thermalController.setMode(normalizedMode)
+            if normalizedMode == .systemAuto {
+                try await thermalController.restoreSystemAutoControl()
+            } else {
+                try await thermalController.setMode(normalizedMode)
+            }
             revertSnapshot.recordThermalModeIfAbsent(previousMode)
             return .succeeded
         } catch let error as FormaError {

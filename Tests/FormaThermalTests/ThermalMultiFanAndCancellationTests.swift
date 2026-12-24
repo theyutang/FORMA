@@ -716,4 +716,188 @@ struct ThermalMultiFanAndCancellationTests {
 
         await module.stop()
     }
+
+    @Test("FIX-010: default XPC callTimeout is 8s (survives 5.5s rollback window and times out near 8s)")
+    func defaultXPCCallTimeoutIsEightSeconds() async throws {
+        let delayedDelegate = DelayedOrHangingListenerDelegate(pingDelay: .milliseconds(5500))
+        let delayedListener = NSXPCListener.anonymous()
+        delayedListener.delegate = delayedDelegate
+        delayedListener.resume()
+        let delayedEndpoint = SendableListenerEndpoint(endpoint: delayedListener.endpoint)
+        defer { delayedListener.invalidate() }
+
+        let hangingDelegate = DelayedOrHangingListenerDelegate(pingDelay: nil)
+        let hangingListener = NSXPCListener.anonymous()
+        hangingListener.delegate = hangingDelegate
+        hangingListener.resume()
+        let hangingEndpoint = SendableListenerEndpoint(endpoint: hangingListener.endpoint)
+        defer { hangingListener.invalidate() }
+
+        let delayedClient = ThermalHelperXPCClient(
+            daemonAdapter: HelperDaemonServiceAdapter(queryStatus: { .enabled }, register: {}),
+            makeConnection: { NSXPCConnection(listenerEndpoint: delayedEndpoint.endpoint) }
+        )
+        let hangingClient = ThermalHelperXPCClient(
+            daemonAdapter: HelperDaemonServiceAdapter(queryStatus: { .enabled }, register: {}),
+            makeConnection: { NSXPCConnection(listenerEndpoint: hangingEndpoint.endpoint) }
+        )
+
+        let clock = ContinuousClock()
+
+        async let delayedReply: ThermalHelperPingReply = delayedClient.connectAndPing()
+        async let timeoutObservation: (Error?, Duration) = {
+            _ = try await hangingClient.connectAndPing()
+            let startedAt = clock.now
+            var caught: Error?
+            do {
+                _ = try await hangingClient.sendHeartbeat()
+            } catch {
+                caught = error
+            }
+            return (caught, clock.now - startedAt)
+        }()
+
+        let reply = try await delayedReply
+        #expect(reply.isReachable == true)
+
+        let (timeoutError, elapsed) = try await timeoutObservation
+        if case let .helperConnectionFailed(reason)? = timeoutError as? FormaError {
+            #expect(reason.contains("超时"))
+        } else {
+            Issue.record("Expected FormaError.helperConnectionFailed timeout, got \(String(describing: timeoutError))")
+        }
+        #expect(elapsed >= .milliseconds(7700))
+        #expect(elapsed < .seconds(12))
+
+        await delayedClient.disconnect()
+        await hangingClient.disconnect()
+    }
+
+    @Test("FIX-010: invokeXPC intercepts cancellation right before calling proxy and never emits XPC message")
+    func invokeXPCInterceptsCancellationBeforeProxyCall() async {
+        let delegate = HangingListenerDelegate()
+        let listener = NSXPCListener.anonymous()
+        listener.delegate = delegate
+        listener.resume()
+        let endpointBox = SendableListenerEndpoint(endpoint: listener.endpoint)
+        let proxy = RecordingHelperProxy()
+        defer { listener.invalidate() }
+
+        let client = ThermalHelperXPCClient(
+            daemonAdapter: HelperDaemonServiceAdapter(queryStatus: { .enabled }, register: {}),
+            callTimeout: .seconds(8),
+            makeConnection: {
+                let conn = CancelOnProxyLookupConnection(listenerEndpoint: endpointBox.endpoint)
+                conn.recordingProxy = proxy
+                return conn
+            }
+        )
+
+        let probeTask = Task {
+            try await client.connectAndPing()
+        }
+
+        var thrown: Error?
+        do {
+            _ = try await probeTask.value
+        } catch {
+            thrown = error
+        }
+
+        #expect(thrown is CancellationError)
+        #expect(proxy.pingCallCount.withLock { $0 } == 0)
+        await client.disconnect()
+    }
+}
+
+private final class DelayedOrHangingHelperEndpoint: NSObject, FormaThermalHelperXPCProtocol, Sendable {
+    private let pingDelay: Duration?
+
+    init(pingDelay: Duration?) {
+        self.pingDelay = pingDelay
+    }
+
+    func setFanTargetRPM(
+        fanIndex: Int,
+        targetRPM: Int,
+        withReply reply: @escaping @Sendable (Bool, Int, String?) -> Void
+    ) {}
+
+    func restoreSystemAutoControl(
+        withReply reply: @escaping @Sendable (Bool, String?) -> Void
+    ) {}
+
+    func heartbeat(
+        withReply reply: @escaping @Sendable (Bool, Bool, String?) -> Void
+    ) {}
+
+    func pingStatus(
+        withReply reply: @escaping @Sendable (Bool, Bool, Int, String) -> Void
+    ) {
+        guard let delay = pingDelay else {
+            reply(true, false, 2, "1.0-test")
+            return
+        }
+        Task {
+            try? await Task.sleep(for: delay)
+            reply(true, false, 2, "1.0-test")
+        }
+    }
+}
+
+private final class DelayedOrHangingListenerDelegate: NSObject, NSXPCListenerDelegate, Sendable {
+    private let endpoint: DelayedOrHangingHelperEndpoint
+
+    init(pingDelay: Duration?) {
+        self.endpoint = DelayedOrHangingHelperEndpoint(pingDelay: pingDelay)
+    }
+
+    func listener(
+        _ listener: NSXPCListener,
+        shouldAcceptNewConnection newConnection: NSXPCConnection
+    ) -> Bool {
+        newConnection.exportedInterface = NSXPCInterface(with: FormaThermalHelperXPCProtocol.self)
+        newConnection.exportedObject = endpoint
+        newConnection.resume()
+        return true
+    }
+}
+
+private final class RecordingHelperProxy: NSObject, FormaThermalHelperXPCProtocol, Sendable {
+    let pingCallCount = OSAllocatedUnfairLock<Int>(initialState: 0)
+
+    func setFanTargetRPM(
+        fanIndex: Int,
+        targetRPM: Int,
+        withReply reply: @escaping @Sendable (Bool, Int, String?) -> Void
+    ) {}
+
+    func restoreSystemAutoControl(
+        withReply reply: @escaping @Sendable (Bool, String?) -> Void
+    ) {}
+
+    func heartbeat(
+        withReply reply: @escaping @Sendable (Bool, Bool, String?) -> Void
+    ) {}
+
+    func pingStatus(
+        withReply reply: @escaping @Sendable (Bool, Bool, Int, String) -> Void
+    ) {
+        pingCallCount.withLock { $0 += 1 }
+        reply(true, false, 2, "1.0-test")
+    }
+}
+
+private final class CancelOnProxyLookupConnection: NSXPCConnection {
+    var recordingProxy: RecordingHelperProxy?
+
+    override func remoteObjectProxyWithErrorHandler(
+        _ handler: @escaping (any Error) -> Void
+    ) -> Any {
+        withUnsafeCurrentTask { $0?.cancel() }
+        guard let recordingProxy else {
+            return super.remoteObjectProxyWithErrorHandler(handler)
+        }
+        return recordingProxy
+    }
 }

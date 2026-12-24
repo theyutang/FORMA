@@ -209,7 +209,7 @@ public actor ThermalHelperXPCClient: ThermalHelperControlling {
 
     public init(
         daemonAdapter: HelperDaemonServiceAdapter = .live(),
-        callTimeout: Duration = .seconds(5),
+        callTimeout: Duration = .seconds(8),
         autoProbeBackoffBaseSeconds: TimeInterval = 0.5,
         monotonicSeconds: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         makeConnection: @escaping @Sendable () -> NSXPCConnection = {
@@ -560,6 +560,11 @@ public actor ThermalHelperXPCClient: ThermalHelperControlling {
                             FormaError.helperConnectionFailed(reason: "无法获取 FormaThermalHelperXPCProtocol 代理对象")
                         )
                     )
+                    return
+                }
+
+                if Task.isCancelled {
+                    gate.resume(with: .failure(CancellationError()))
                     return
                 }
 
