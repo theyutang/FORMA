@@ -109,9 +109,24 @@ public struct SMCWriteDriver: Sendable {
 public protocol FanHardwareControlling: Sendable {
     func readFanCount() throws -> Int
     func setFanTargetRPM(fanIndex: Int, requestedRPM: Int) throws -> ClampedFanTarget
+    func setFanTargetRPM(
+        fanIndex: Int,
+        requestedRPM: Int,
+        shouldContinue: @escaping @Sendable () -> Bool
+    ) throws -> ClampedFanTarget
     func restoreSystemAutoControl() throws
     func samplePeakDieTemperatureCelsius() throws -> Double
     func close()
+}
+
+public extension FanHardwareControlling {
+    func setFanTargetRPM(
+        fanIndex: Int,
+        requestedRPM: Int,
+        shouldContinue: @escaping @Sendable () -> Bool
+    ) throws -> ClampedFanTarget {
+        try setFanTargetRPM(fanIndex: fanIndex, requestedRPM: requestedRPM)
+    }
 }
 
 private struct HelperKeyMetadata: Sendable {
@@ -147,6 +162,7 @@ public final class AppleSMCWriteController: FanHardwareControlling, Sendable {
     private let ioQueue: DispatchQueue
     private let readBackPollIntervalSeconds: TimeInterval
     private let maxReadBackAttempts: Int
+    private let restoreEpochLock = OSAllocatedUnfairLock<UInt64>(initialState: 0)
     private let state = HelperSMCQueueState()
 
     public convenience init(driver: SMCWriteDriver = .live) {
@@ -188,134 +204,393 @@ public final class AppleSMCWriteController: FanHardwareControlling, Sendable {
     }
 
     public func setFanTargetRPM(fanIndex: Int, requestedRPM: Int) throws -> ClampedFanTarget {
-        try performSync {
-            guard fanIndex >= 0 && fanIndex <= 7 else {
-                throw FormaError.invalidParameter("风扇索引 #\(fanIndex) 超出合法范围")
-            }
+        try setFanTargetRPM(fanIndex: fanIndex, requestedRPM: requestedRPM, shouldContinue: { true })
+    }
 
-            try self.ensureConnectedOnQueue()
-            let fanCount = try self.readFanCountOnQueue()
-            guard fanCount > 0 else {
-                throw FormaError.capabilityUnsupported("当前机型为无风扇被动散热架构，不支持风扇调速")
-            }
-            guard fanIndex < fanCount else {
-                throw FormaError.invalidParameter("风扇索引 #\(fanIndex) 超出本机风扇总数 (\(fanCount))")
-            }
+    public func setFanTargetRPM(
+        fanIndex: Int,
+        requestedRPM: Int,
+        shouldContinue: @escaping @Sendable () -> Bool
+    ) throws -> ClampedFanTarget {
+        guard fanIndex >= 0 && fanIndex <= 7 else {
+            throw FormaError.invalidParameter("风扇索引 #\(fanIndex) 超出合法范围")
+        }
 
-            let prefix = "F\(fanIndex)"
+        let expectedEpoch = restoreEpochLock.withLock { $0 }
+        let isStillAllowed: @Sendable () -> Bool = { [restoreEpochLock] in
+            restoreEpochLock.withLock { $0 == expectedEpoch } && shouldContinue()
+        }
 
-            // Always read live hardware F{i}Mn & F{i}Mx directly from AppleSMC; never trust caller bounds!
-            guard let minDouble = try self.readDoubleOnQueue(name: "\(prefix)Mn"),
-                  let maxDouble = try self.readDoubleOnQueue(name: "\(prefix)Mx"),
-                  let minRPM = SMCDataDecoder.safeIntInRange(minDouble, range: 1...100_000),
-                  let maxRPM = SMCDataDecoder.safeIntInRange(maxDouble, range: minRPM...100_000)
-            else {
-                throw FormaError.hardwareIOFailed(
-                    component: "AppleSMC",
-                    code: -10,
-                    message: "无法读取风扇 #\(fanIndex) 的真实安全转速上下限 (\(prefix)Mn/\(prefix)Mx)"
+        struct PreparedTargetWrite: Sendable {
+            let clamped: ClampedFanTarget
+            let minRPM: Int
+            let maxRPM: Int
+            let modeKey: String
+            let targetKey: String
+            let modeMeta: HelperKeyMetadata
+            let targetMeta: HelperKeyMetadata
+            let targetBytes: [UInt8]
+        }
+
+        var modeWriteCommitted = false
+        var prepared: PreparedTargetWrite?
+
+        do {
+            let writeSetup = try performSync { () -> PreparedTargetWrite in
+                guard isStillAllowed() else {
+                    throw Self.makeWriteAbortedError()
+                }
+
+                try self.ensureConnectedOnQueue()
+                let fanCount = try self.readFanCountOnQueue()
+                guard fanCount > 0 else {
+                    throw FormaError.capabilityUnsupported("当前机型为无风扇被动散热架构，不支持风扇调速")
+                }
+                guard fanIndex < fanCount else {
+                    throw FormaError.invalidParameter("风扇索引 #\(fanIndex) 超出本机风扇总数 (\(fanCount))")
+                }
+
+                let prefix = "F\(fanIndex)"
+
+                // Always read live hardware F{i}Mn & F{i}Mx directly from AppleSMC; never trust caller bounds!
+                guard let minDouble = try self.readDoubleOnQueue(name: "\(prefix)Mn"),
+                      let maxDouble = try self.readDoubleOnQueue(name: "\(prefix)Mx"),
+                      let minRPM = SMCDataDecoder.safeIntInRange(minDouble, range: 1...100_000),
+                      let maxRPM = SMCDataDecoder.safeIntInRange(maxDouble, range: minRPM...100_000)
+                else {
+                    throw FormaError.hardwareIOFailed(
+                        component: "AppleSMC",
+                        code: -10,
+                        message: "无法读取风扇 #\(fanIndex) 的真实安全转速上下限 (\(prefix)Mn/\(prefix)Mx)"
+                    )
+                }
+
+                // Secondary hard clamp inside privileged Helper: strictly enforces [max(500, F{i}Mn), F{i}Mx], never 0 RPM!
+                let clamped = try ThermalSafetyClamper.clamp(
+                    requestedRPM: requestedRPM,
+                    minimumSafeRPM: minRPM,
+                    maximumSafeRPM: maxRPM
                 )
-            }
 
-            // Secondary hard clamp inside privileged Helper: strictly enforces [max(500, F{i}Mn), F{i}Mx], never 0 RPM!
-            let clamped = try ThermalSafetyClamper.clamp(
-                requestedRPM: requestedRPM,
-                minimumSafeRPM: minRPM,
-                maximumSafeRPM: maxRPM
-            )
+                let modeKey = "\(prefix)Md"
+                let targetKey = "\(prefix)Tg"
 
-            let modeKey = "\(prefix)Md"
-            let targetKey = "\(prefix)Tg"
+                guard let modeMeta = try self.resolveMetadataOnQueue(name: modeKey), modeMeta.isWritable,
+                      let targetMeta = try self.resolveMetadataOnQueue(name: targetKey), targetMeta.isWritable
+                else {
+                    throw FormaError.capabilityUnsupported("硬件 SMC 键 \(modeKey) 或 \(targetKey) 不支持写入")
+                }
 
-            guard let modeMeta = try self.resolveMetadataOnQueue(name: modeKey), modeMeta.isWritable,
-                  let targetMeta = try self.resolveMetadataOnQueue(name: targetKey), targetMeta.isWritable
-            else {
-                throw FormaError.capabilityUnsupported("硬件 SMC 键 \(modeKey) 或 \(targetKey) 不支持写入")
-            }
+                guard let manualModeBytes = SMCDataDecoder.encodeWriteBytes(
+                    value: 1.0,
+                    dataType: modeMeta.dataType,
+                    dataSize: modeMeta.dataSize
+                ),
+                let targetBytes = SMCDataDecoder.encodeWriteBytes(
+                    value: Double(clamped.effectiveRPM),
+                    dataType: targetMeta.dataType,
+                    dataSize: targetMeta.dataSize
+                ) else {
+                    throw FormaError.invalidParameter("无法按硬件格式编码风扇 #\(fanIndex) 目标转速")
+                }
 
-            guard let manualModeBytes = SMCDataDecoder.encodeWriteBytes(
-                value: 1.0,
-                dataType: modeMeta.dataType,
-                dataSize: modeMeta.dataSize
-            ),
-            let targetBytes = SMCDataDecoder.encodeWriteBytes(
-                value: Double(clamped.effectiveRPM),
-                dataType: targetMeta.dataType,
-                dataSize: targetMeta.dataSize
-            ) else {
-                throw FormaError.invalidParameter("无法按硬件格式编码风扇 #\(fanIndex) 目标转速")
-            }
+                let setup = PreparedTargetWrite(
+                    clamped: clamped,
+                    minRPM: minRPM,
+                    maxRPM: maxRPM,
+                    modeKey: modeKey,
+                    targetKey: targetKey,
+                    modeMeta: modeMeta,
+                    targetMeta: targetMeta,
+                    targetBytes: targetBytes
+                )
+                prepared = setup
 
-            // Step 1: Enter manual mode (F{i}Md = 1) so M4 SMC internal fc0T loop stops overwriting F{i}Tg
-            try self.writeRawBytesOnQueue(metadata: modeMeta, bytes: manualModeBytes)
+                guard isStillAllowed() else {
+                    throw Self.makeWriteAbortedError()
+                }
 
-            // Step 2: Immediately write clamped target RPM (F{i}Tg = effectiveRPM); roll back F{i}Md = 0 with 3x verified retries on ANY error!
-            do {
+                // Step 1: Enter manual mode (F{i}Md = 1) so M4 SMC internal fc0T loop stops overwriting F{i}Tg
+                try self.writeRawBytesOnQueue(metadata: modeMeta, bytes: manualModeBytes)
+                modeWriteCommitted = true
+
+                guard isStillAllowed() else {
+                    throw Self.makeWriteAbortedError()
+                }
+
+                // Step 2: Immediately write clamped target RPM (F{i}Tg = effectiveRPM) in the same ioQueue turn.
                 try self.writeRawBytesOnQueue(metadata: targetMeta, bytes: targetBytes)
+                return setup
+            }
 
-                // Read-back verification with async firmware settle window (M4 Mac mini SMC commits writes asynchronously over ~100-1000ms).
-                // Attempt #0 checks immediately (0ms delay on synchronous hardware/tests).
-                var readBackMode: Double?
-                var readBackTarget: Double?
-                var modeOK = false
-                var targetOK = false
-                var retriedTargetAfterModeSettled = false
+            // Step 3: Read-back verification with async firmware settle window (M4 Mac mini SMC commits writes over ~100-1000ms).
+            // IMPORTANT: `Thread.sleep` runs OUTSIDE `ioQueue` so concurrent Watchdog / heartbeat sensor reads stay responsive!
+            var readBackMode: Double?
+            var readBackTarget: Double?
+            var modeOK = false
+            var targetOK = false
+            var retriedTargetAfterModeSettled = false
 
-                for attempt in 0..<self.maxReadBackAttempts {
-                    if attempt > 0 {
-                        Thread.sleep(forTimeInterval: self.readBackPollIntervalSeconds)
+            for attempt in 0..<maxReadBackAttempts {
+                if attempt > 0 {
+                    Thread.sleep(forTimeInterval: readBackPollIntervalSeconds)
+                }
+
+                enum PollOutcome {
+                    case aborted
+                    case settled
+                    case pending
+                }
+
+                let outcome = try performSync { () -> PollOutcome in
+                    guard isStillAllowed() else {
+                        return .aborted
                     }
-
-                    readBackMode = try self.readDoubleOnQueue(name: modeKey)
-                    readBackTarget = try self.readDoubleOnQueue(name: targetKey)
+                    readBackMode = try self.readDoubleOnQueue(name: writeSetup.modeKey)
+                    readBackTarget = try self.readDoubleOnQueue(name: writeSetup.targetKey)
                     modeOK = readBackMode.flatMap { SMCDataDecoder.safeIntInRange($0, range: 0...255) } == 1
-                    targetOK = readBackTarget.map { $0.isFinite && abs($0 - Double(clamped.effectiveRPM)) <= 8.0 } ?? false
+                    targetOK = readBackTarget.map { $0.isFinite && abs($0 - Double(writeSetup.clamped.effectiveRPM)) <= 8.0 } ?? false
 
                     if modeOK && targetOK {
-                        break
+                        return .settled
                     }
 
                     // If F{i}Md=1 has settled while F{i}Tg is still at the auto-loop value (e.g. fc0T overwrote F{i}Tg in the first millisecond),
                     // re-issue F{i}Tg once so the target takes effect under active manual mode.
                     if modeOK && !targetOK && !retriedTargetAfterModeSettled && attempt >= 4 {
+                        guard isStillAllowed() else {
+                            return .aborted
+                        }
                         retriedTargetAfterModeSettled = true
-                        try self.writeRawBytesOnQueue(metadata: targetMeta, bytes: targetBytes)
+                        try self.writeRawBytesOnQueue(metadata: writeSetup.targetMeta, bytes: writeSetup.targetBytes)
                     }
+                    return .pending
                 }
 
-                guard modeOK, targetOK else {
-                    let fc0tAfter = try? self.readDoubleOnQueue(name: "fc0T")
-                    let modeDesc = readBackMode.map { String(format: "%.1f", $0) } ?? "nil"
-                    let targetDesc = readBackTarget.map { String(format: "%.1f", $0) } ?? "nil"
-                    let fc0tDesc = fc0tAfter.map { String(format: "%.1f", $0) } ?? "nil"
-                    Self.logger.error(
-                        "SMC readback mismatch after \(self.maxReadBackAttempts) polls: \(modeKey)=\(modeDesc, privacy: .public); \(targetKey)=\(targetDesc, privacy: .public) expected=\(clamped.effectiveRPM) fc0T=\(fc0tDesc, privacy: .public)"
-                    )
-                    throw FormaError.hardwareIOFailed(
-                        component: "AppleSMC",
-                        code: -12,
-                        message: "SMC 写入回读校验未通过（\(modeKey)=\(modeDesc), \(targetKey)=\(targetDesc), 目标=\(clamped.effectiveRPM), fc0T=\(fc0tDesc)）"
-                    )
+                switch outcome {
+                case .aborted:
+                    throw Self.makeWriteAbortedError()
+                case .settled:
+                    break
+                case .pending:
+                    continue
                 }
-            } catch {
+                break
+            }
+
+            guard modeOK, targetOK else {
+                let fc0tAfter = performSync { () -> Double? in
+                    guard isStillAllowed() else { return nil }
+                    return try? self.readDoubleOnQueue(name: "fc0T")
+                }
+                let modeDesc = readBackMode.map { String(format: "%.1f", $0) } ?? "nil"
+                let targetDesc = readBackTarget.map { String(format: "%.1f", $0) } ?? "nil"
+                let fc0tDesc = fc0tAfter.map { String(format: "%.1f", $0) } ?? "nil"
                 Self.logger.error(
-                    "Failed writing/verifying \(targetKey, privacy: .public); executing verified 3x rollback of \(modeKey, privacy: .public)=0"
+                    "SMC readback mismatch after \(self.maxReadBackAttempts) polls: \(writeSetup.modeKey)=\(modeDesc, privacy: .public); \(writeSetup.targetKey)=\(targetDesc, privacy: .public) expected=\(writeSetup.clamped.effectiveRPM) fc0T=\(fc0tDesc, privacy: .public)"
                 )
-                self.rollbackSingleFanAutoWithRetryOnQueue(fanIndex: fanIndex, fallbackMeta: modeMeta)
-                throw error
+                throw FormaError.hardwareIOFailed(
+                    component: "AppleSMC",
+                    code: -12,
+                    message: "SMC 写入回读校验未通过（\(writeSetup.modeKey)=\(modeDesc), \(writeSetup.targetKey)=\(targetDesc), 目标=\(writeSetup.clamped.effectiveRPM), fc0T=\(fc0tDesc)）"
+                )
             }
 
             Self.logger.info(
-                "Applied clamped fan #\(fanIndex) target=\(clamped.effectiveRPM) RPM (requested=\(requestedRPM), bounds=[\(minRPM), \(maxRPM)])"
+                "Applied clamped fan #\(fanIndex) target=\(writeSetup.clamped.effectiveRPM) RPM (requested=\(requestedRPM), bounds=[\(writeSetup.minRPM), \(writeSetup.maxRPM)])"
             )
-            return clamped
+            return writeSetup.clamped
+        } catch {
+            if modeWriteCommitted, let prepared, isStillAllowed() {
+                Self.logger.error(
+                    "Failed writing/verifying \(prepared.targetKey, privacy: .public); executing verified 3x rollback of \(prepared.modeKey, privacy: .public)=0"
+                )
+                rollbackSingleFanAutoWithRetry(
+                    fanIndex: fanIndex,
+                    fallbackMeta: prepared.modeMeta,
+                    isStillAllowed: isStillAllowed
+                )
+            }
+            throw error
         }
     }
 
     public func restoreSystemAutoControl() throws {
-        try performSync {
-            try self.restoreSystemAutoControlOnQueue()
+        // Immediately signal any in-flight manual write polling/rollback to yield before touching SMC.
+        restoreEpochLock.withLock { $0 &+= 1 }
+
+        var restoredFanIndices: Set<Int> = []
+        var failuresByFan: [Int: Error] = [:]
+        var lastGlobalError: Error?
+        var lastAttemptHadGlobalFailure = false
+        var lastObservedFanCount: Int?
+        var ftstRestored = false
+
+        for attempt in 1...3 {
+            lastAttemptHadGlobalFailure = false
+            do {
+                let writePhase = try performSync { () -> (fanCount: Int, pendingVerify: [Int], attemptFailures: [Int: Error]) in
+                    try self.ensureConnectedOnQueue()
+                    let fanCount = try self.readFanCountOnQueue()
+                    var pendingVerify: [Int] = []
+                    var attemptFailures: [Int: Error] = [:]
+
+                    // Best-effort write across ALL un-restored fans: NEVER abort Fan 1..N when Fan 0 fails!
+                    if fanCount > 0 {
+                        for idx in 0..<fanCount {
+                            if restoredFanIndices.contains(idx) {
+                                continue
+                            }
+                            do {
+                                try self.writeSingleFanAutoCommandOnQueue(fanIndex: idx, fallbackMeta: nil)
+                                pendingVerify.append(idx)
+                            } catch {
+                                attemptFailures[idx] = error
+                                Self.logger.warning(
+                                    "Attempt #\(attempt) to write F\(idx)Md=0 failed: \(error.localizedDescription, privacy: .public)"
+                                )
+                            }
+                        }
+                    }
+
+                    // Legacy M1 diagnostic key compatibility: on M4 'Ftst' is cached absent after first lookup
+                    if !ftstRestored,
+                       let ftstMeta = try? self.resolveMetadataOnQueue(name: "Ftst"),
+                       ftstMeta.isWritable,
+                       let zeroBytes = SMCDataDecoder.encodeWriteBytes(
+                           value: 0.0,
+                           dataType: ftstMeta.dataType,
+                           dataSize: ftstMeta.dataSize
+                       ) {
+                        if (try? self.writeRawBytesOnQueue(metadata: ftstMeta, bytes: zeroBytes)) != nil {
+                            ftstRestored = true
+                        }
+                    }
+
+                    return (fanCount, pendingVerify, attemptFailures)
+                }
+
+                lastObservedFanCount = writePhase.fanCount
+                var attemptFailures = writePhase.attemptFailures
+                for (idx, err) in attemptFailures {
+                    failuresByFan[idx] = err
+                }
+
+                // Shared settle poll window across all fans written in this attempt (keeps dual-fan worst case <= 1.35s/attempt,
+                // 3 retries <= 4.05s < 5.0s XPC timeout, and sleeps OUTSIDE ioQueue so heartbeat reads never starve).
+                var remainingVerify = writePhase.pendingVerify
+                var lastReadBackByFan: [Int: Double?] = [:]
+
+                if !remainingVerify.isEmpty {
+                    for pollAttempt in 0..<maxReadBackAttempts {
+                        if pollAttempt > 0 {
+                            Thread.sleep(forTimeInterval: readBackPollIntervalSeconds)
+                        }
+
+                        let pollResult = performSync { () -> (verified: [Int], readErrors: [Int: Error], lastReadings: [Int: Double?]) in
+                            var verified: [Int] = []
+                            var readErrors: [Int: Error] = [:]
+                            var readings: [Int: Double?] = [:]
+
+                            for idx in remainingVerify {
+                                let modeKey = "F\(idx)Md"
+                                do {
+                                    let readBack = try self.readDoubleOnQueue(name: modeKey)
+                                    readings[idx] = readBack
+                                    if let modeValue = readBack,
+                                       SMCDataDecoder.safeIntInRange(modeValue, range: 0...255) == 0 {
+                                        verified.append(idx)
+                                    }
+                                } catch {
+                                    readErrors[idx] = error
+                                }
+                            }
+                            return (verified, readErrors, readings)
+                        }
+
+                        for (idx, reading) in pollResult.lastReadings {
+                            lastReadBackByFan[idx] = reading
+                        }
+                        if !pollResult.verified.isEmpty {
+                            let verifiedSet = Set(pollResult.verified)
+                            for idx in pollResult.verified {
+                                restoredFanIndices.insert(idx)
+                                failuresByFan.removeValue(forKey: idx)
+                            }
+                            remainingVerify.removeAll { verifiedSet.contains($0) }
+                        }
+                        if !pollResult.readErrors.isEmpty {
+                            for (idx, err) in pollResult.readErrors {
+                                attemptFailures[idx] = err
+                                failuresByFan[idx] = err
+                            }
+                            remainingVerify.removeAll { pollResult.readErrors[$0] != nil }
+                        }
+                        if remainingVerify.isEmpty {
+                            break
+                        }
+                    }
+
+                    for idx in remainingVerify {
+                        let desc = (lastReadBackByFan[idx] ?? nil).map { String(format: "%.1f", $0) } ?? "nil"
+                        let err = FormaError.hardwareIOFailed(
+                            component: "AppleSMC",
+                            code: -21,
+                            message: "回读 F\(idx)Md=\(desc) 未归零，自动温控回退校验失败"
+                        )
+                        attemptFailures[idx] = err
+                        failuresByFan[idx] = err
+                    }
+                }
+
+                if attemptFailures.isEmpty {
+                    Self.logger.info("Restored native AppleSMC automatic fan control across \(writePhase.fanCount) fan(s)")
+                    return
+                }
+
+                let summary = Self.formatFanRestoreFailures(
+                    failuresByFan,
+                    fanCount: writePhase.fanCount,
+                    trailingGlobalError: nil
+                )
+                lastGlobalError = FormaError.hardwareIOFailed(
+                    component: "AppleSMC",
+                    code: -22,
+                    message: summary
+                )
+                Self.logger.warning(
+                    "Attempt #\(attempt) partial failure restoring AppleSMC auto control: \(summary, privacy: .public)"
+                )
+                performSync { self.closeOnQueue() }
+            } catch {
+                lastGlobalError = error
+                lastAttemptHadGlobalFailure = true
+                Self.logger.warning(
+                    "Attempt #\(attempt) to restore AppleSMC auto control failed: \(error.localizedDescription, privacy: .public)"
+                )
+                performSync { self.closeOnQueue() }
+            }
         }
+
+        if !failuresByFan.isEmpty {
+            let fanCount = lastObservedFanCount ?? (restoredFanIndices.union(failuresByFan.keys).max().map { $0 + 1 } ?? 0)
+            let summary = Self.formatFanRestoreFailures(
+                failuresByFan,
+                fanCount: fanCount,
+                trailingGlobalError: lastAttemptHadGlobalFailure ? lastGlobalError : nil
+            )
+            throw FormaError.hardwareIOFailed(
+                component: "AppleSMC",
+                code: -22,
+                message: summary
+            )
+        }
+
+        throw lastGlobalError ?? FormaError.hardwareIOFailed(
+            component: "AppleSMC",
+            code: -22,
+            message: "连续 3 次写回原生 SMC 自动温控失败"
+        )
     }
 
     /// Reads the peak die temperature across primary core sensors.
@@ -502,49 +777,32 @@ public final class AppleSMCWriteController: FanHardwareControlling, Sendable {
         return count
     }
 
-    private func restoreSystemAutoControlOnQueue() throws {
-        var lastError: Error?
-
-        for attempt in 1...3 {
-            do {
-                try ensureConnectedOnQueue()
-                let fanCount = try readFanCountOnQueue()
-                if fanCount > 0 {
-                    for idx in 0..<fanCount {
-                        try writeAndVerifySingleFanAutoOnQueue(fanIndex: idx, fallbackMeta: nil)
-                    }
-                }
-
-                // Legacy M1 diagnostic key compatibility: on M4 'Ftst' is cached absent after first lookup
-                if let ftstMeta = try resolveMetadataOnQueue(name: "Ftst"),
-                   ftstMeta.isWritable,
-                   let zeroBytes = SMCDataDecoder.encodeWriteBytes(
-                       value: 0.0,
-                       dataType: ftstMeta.dataType,
-                       dataSize: ftstMeta.dataSize
-                   ) {
-                    try? writeRawBytesOnQueue(metadata: ftstMeta, bytes: zeroBytes)
-                }
-
-                Self.logger.info("Restored native AppleSMC automatic fan control across \(fanCount) fan(s)")
-                return
-            } catch {
-                lastError = error
-                Self.logger.warning(
-                    "Attempt #\(attempt) to restore AppleSMC auto control failed: \(error.localizedDescription, privacy: .public)"
-                )
-                closeOnQueue()
-            }
-        }
-
-        throw lastError ?? FormaError.hardwareIOFailed(
+    private static func makeWriteAbortedError() -> FormaError {
+        FormaError.hardwareIOFailed(
             component: "AppleSMC",
-            code: -22,
-            message: "连续 3 次写回原生 SMC 自动温控失败"
+            code: -13,
+            message: "风扇写入期间已触发自动温控回退、休眠或连接断开，已中止本次写入"
         )
     }
 
-    private func writeAndVerifySingleFanAutoOnQueue(fanIndex: Int, fallbackMeta: HelperKeyMetadata?) throws {
+    private static func formatFanRestoreFailures(
+        _ failuresByFan: [Int: Error],
+        fanCount: Int,
+        trailingGlobalError: Error?
+    ) -> String {
+        let details = failuresByFan
+            .keys
+            .sorted()
+            .compactMap { idx -> String? in
+                guard let err = failuresByFan[idx] else { return nil }
+                return "风扇 #\(idx) (F\(idx)Md): \(err.localizedDescription)"
+            }
+            .joined(separator: "；")
+        let globalSuffix = trailingGlobalError.map { "；全局重试错误: \($0.localizedDescription)" } ?? ""
+        return "自动温控回退未全部完成（共 \(fanCount) 枚风扇）：\(details)\(globalSuffix)"
+    }
+
+    private func writeSingleFanAutoCommandOnQueue(fanIndex: Int, fallbackMeta: HelperKeyMetadata?) throws {
         let modeKey = "F\(fanIndex)Md"
         let resolvedMeta = (try? resolveMetadataOnQueue(name: modeKey)) ?? fallbackMeta
         guard let modeMeta = resolvedMeta,
@@ -563,43 +821,63 @@ public final class AppleSMCWriteController: FanHardwareControlling, Sendable {
         }
 
         try writeRawBytesOnQueue(metadata: modeMeta, bytes: autoBytes)
-
-        var verifiedAuto = false
-        var lastReadBack: Double?
-        for attempt in 0..<maxReadBackAttempts {
-            if attempt > 0 {
-                Thread.sleep(forTimeInterval: readBackPollIntervalSeconds)
-            }
-            lastReadBack = try readDoubleOnQueue(name: modeKey)
-            if let modeValue = lastReadBack,
-               SMCDataDecoder.safeIntInRange(modeValue, range: 0...255) == 0 {
-                verifiedAuto = true
-                break
-            }
-        }
-
-        guard verifiedAuto else {
-            let desc = lastReadBack.map { String(format: "%.1f", $0) } ?? "nil"
-            throw FormaError.hardwareIOFailed(
-                component: "AppleSMC",
-                code: -21,
-                message: "回读 \(modeKey)=\(desc) 未归零，自动温控回退校验失败"
-            )
-        }
     }
 
-    private func rollbackSingleFanAutoWithRetryOnQueue(fanIndex: Int, fallbackMeta: HelperKeyMetadata) {
+    private func rollbackSingleFanAutoWithRetry(
+        fanIndex: Int,
+        fallbackMeta: HelperKeyMetadata,
+        isStillAllowed: () -> Bool
+    ) {
+        let modeKey = "F\(fanIndex)Md"
         for attempt in 1...3 {
+            guard isStillAllowed() else { return }
             do {
-                try ensureConnectedOnQueue()
-                try writeAndVerifySingleFanAutoOnQueue(fanIndex: fanIndex, fallbackMeta: fallbackMeta)
+                let wrote = try performSync { () -> Bool in
+                    guard isStillAllowed() else { return false }
+                    try self.ensureConnectedOnQueue()
+                    try self.writeSingleFanAutoCommandOnQueue(fanIndex: fanIndex, fallbackMeta: fallbackMeta)
+                    return true
+                }
+                guard wrote else { return }
+
+                var verifiedAuto = false
+                var lastReadBack: Double?
+                for pollAttempt in 0..<maxReadBackAttempts {
+                    if pollAttempt > 0 {
+                        Thread.sleep(forTimeInterval: readBackPollIntervalSeconds)
+                    }
+                    let pollOutcome = try performSync { () -> (aborted: Bool, value: Double?) in
+                        guard isStillAllowed() else { return (true, nil) }
+                        return (false, try self.readDoubleOnQueue(name: modeKey))
+                    }
+                    if pollOutcome.aborted {
+                        return
+                    }
+                    lastReadBack = pollOutcome.value
+                    if let modeValue = lastReadBack,
+                       SMCDataDecoder.safeIntInRange(modeValue, range: 0...255) == 0 {
+                        verifiedAuto = true
+                        break
+                    }
+                }
+
+                guard verifiedAuto else {
+                    let desc = lastReadBack.map { String(format: "%.1f", $0) } ?? "nil"
+                    throw FormaError.hardwareIOFailed(
+                        component: "AppleSMC",
+                        code: -21,
+                        message: "回读 \(modeKey)=\(desc) 未归零，自动温控回退校验失败"
+                    )
+                }
+
                 Self.logger.info("Verified rollback F\(fanIndex)Md=0 succeeded on attempt #\(attempt)")
                 return
             } catch {
+                guard isStillAllowed() else { return }
                 Self.logger.error(
                     "Rollback F\(fanIndex)Md=0 attempt #\(attempt) failed: \(error.localizedDescription, privacy: .public)"
                 )
-                closeOnQueue()
+                performSync { self.closeOnQueue() }
             }
         }
         Self.logger.critical("CRITICAL: All 3 rollback attempts for F\(fanIndex)Md=0 failed")

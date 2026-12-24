@@ -26,12 +26,19 @@ public struct WatchdogRestoreRecord: Sendable, Equatable {
     }
 }
 
+private struct HelperAbortGateState: Sendable {
+    var epoch: UInt64 = 0
+    var isSleeping = false
+    var isTerminating = false
+}
+
 private final class HelperTransactionState: @unchecked Sendable {
     var isManualOverrideActive = false
     var isSleeping = false
     var isTerminating = false
     var controllingConnectionID: UUID?
     var activeConnectionIDs: Set<UUID> = []
+    var inFlightWriteOwners: [UUID: Int] = [:]
     var lastHeartbeatUptime: TimeInterval?
     var consecutiveSensorFailures = 0
     var watchdogTask: Task<Void, Never>?
@@ -96,7 +103,12 @@ public final class ThermalHelperService: NSObject, NSXPCListenerDelegate, FormaT
     private let onSelfUpgradeExitRequested: (@Sendable () -> Void)?
 
     private let transactionQueue: DispatchQueue
+    /// Dedicated serial queue for blocking fan target writes/settle waits so `transactionQueue`
+    /// remains immediately responsive to Watchdog ticks, heartbeats, disconnects, sleep, and termination.
+    private let fanWriteQueue: DispatchQueue
     private let state = HelperTransactionState()
+    /// Leaf lock tracking sleep/termination/fallback epochs so in-flight settle loops abort within one poll interval.
+    private let abortGateLock = OSAllocatedUnfairLock(initialState: HelperAbortGateState())
     /// Synchronously tracks live XPC connections the instant XPC interruption/invalidation callbacks fire,
     /// closing any sub-millisecond gap between mid-write disconnect and Watchdog arming.
     private let liveConnectionSetLock = OSAllocatedUnfairLock<Set<UUID>>(initialState: [])
@@ -125,6 +137,7 @@ public final class ThermalHelperService: NSObject, NSXPCListenerDelegate, FormaT
         let queue = DispatchQueue(label: "com.forma.thermal-helper.transactions", qos: .userInitiated)
         queue.setSpecific(key: Self.txQueueKey, value: Self.txQueueMarker)
         self.transactionQueue = queue
+        self.fanWriteQueue = DispatchQueue(label: "com.forma.thermal-helper.fan-writes", qos: .userInitiated)
         super.init()
     }
 
@@ -289,6 +302,10 @@ public final class ThermalHelperService: NSObject, NSXPCListenerDelegate, FormaT
 
     /// Invoked synchronously by `SystemPowerSleepObserver` BEFORE `IOAllowPowerChange` on `kIOMessageSystemWillSleep`.
     public func handleSystemWillSleep() {
+        abortGateLock.withLock { gate in
+            gate.isSleeping = true
+            gate.epoch &+= 1
+        }
         performTransactionSync {
             Self.logger.info("System entering sleep: locking sleep gate and forcing AppleSMC auto control restore")
             state.isSleeping = true
@@ -303,6 +320,9 @@ public final class ThermalHelperService: NSObject, NSXPCListenerDelegate, FormaT
             guard !state.isTerminating else { return }
             if state.isSleeping {
                 state.isSleeping = false
+                abortGateLock.withLock { gate in
+                    gate.isSleeping = false
+                }
                 Self.logger.info("System powered on / sleep aborted: cleared Helper sleep gate (staying in auto mode)")
             }
         }
@@ -310,6 +330,10 @@ public final class ThermalHelperService: NSObject, NSXPCListenerDelegate, FormaT
 
     /// Invoked synchronously on `SIGTERM` / `SIGINT` AFTER `xpcListener.invalidate()` and BEFORE `Darwin.exit(0)`.
     public func handleDaemonTermination() {
+        abortGateLock.withLock { gate in
+            gate.isTerminating = true
+            gate.epoch &+= 1
+        }
         performTransactionSync {
             Self.logger.info("Helper daemon terminating: locking irreversible termination gate and restoring AppleSMC auto")
             state.isTerminating = true
@@ -337,6 +361,19 @@ public final class ThermalHelperService: NSObject, NSXPCListenerDelegate, FormaT
         return liveConnectionSetLock.withLock { $0.contains(callerConnectionID) }
     }
 
+    private func canProceedWithWrite(expectedEpoch: UInt64, callerConnectionID: UUID?) -> Bool {
+        let gateOK = abortGateLock.withLock { gate in
+            !gate.isTerminating && !gate.isSleeping && gate.epoch == expectedEpoch
+        }
+        guard gateOK else {
+            return false
+        }
+        if let callerConnectionID {
+            return liveConnectionSetLock.withLock { $0.contains(callerConnectionID) }
+        }
+        return true
+    }
+
     private func executeSetFanTargetRPMOnQueue(
         callerConnectionID: UUID?,
         fanIndex: Int,
@@ -356,7 +393,7 @@ public final class ThermalHelperService: NSObject, NSXPCListenerDelegate, FormaT
             return
         }
 
-        // Pre-flight admission / ongoing sensor health check
+        // Pre-flight admission / ongoing sensor health check (serialized on transactionQueue).
         let isInitialAdmission = !state.isManualOverrideActive
         switch evaluateSensorHealthOnQueue(isEnteringManualOverride: isInitialAdmission) {
         case .healthy:
@@ -372,25 +409,90 @@ public final class ThermalHelperService: NSObject, NSXPCListenerDelegate, FormaT
             return
         }
 
-        do {
-            let clamped = try hardware.setFanTargetRPM(fanIndex: fanIndex, requestedRPM: targetRPM)
+        let opEpoch = abortGateLock.withLock { $0.epoch }
+        if let callerConnectionID {
+            state.inFlightWriteOwners[callerConnectionID, default: 0] += 1
+        }
 
-            // Re-check right after SMC write: if caller disconnected mid-write, immediately roll back F0Md = 0 (never wait 5s!)
-            guard !state.isTerminating, !state.isSleeping, isConnectionStillLive(callerConnectionID) else {
-                let fallbackReason: WatchdogFallbackReason = state.isTerminating
-                    ? .daemonShuttingDown
-                    : (state.isSleeping ? .systemWillSleep : .xpcDisconnected)
-                _ = triggerImmediateAutoFallbackOnQueue(reason: fallbackReason, forceHardwareWriteEvenIfIdle: true)
-                reply(false, 0, "写入期间连接断开或系统进入休眠/退出，已立即回退原生 SMC 自动温控")
-                return
+        // Execute hardware write and settle polling on `fanWriteQueue` so `transactionQueue`
+        // keeps servicing Watchdog ticks, heartbeats, disconnects, sleep, and termination without starvation.
+        fanWriteQueue.async { [self] in
+            let writeResult: Result<ClampedFanTarget, Error>
+            if !canProceedWithWrite(expectedEpoch: opEpoch, callerConnectionID: callerConnectionID) {
+                writeResult = .failure(
+                    FormaError.hardwareIOFailed(
+                        component: "AppleSMC",
+                        code: -13,
+                        message: "写入前连接断开、状态回退或系统进入休眠/退出，已中止控速指令"
+                    )
+                )
+            } else {
+                do {
+                    let clamped = try hardware.setFanTargetRPM(
+                        fanIndex: fanIndex,
+                        requestedRPM: targetRPM,
+                        shouldContinue: { [weak self] in
+                            self?.canProceedWithWrite(
+                                expectedEpoch: opEpoch,
+                                callerConnectionID: callerConnectionID
+                            ) ?? false
+                        }
+                    )
+                    writeResult = .success(clamped)
+                } catch {
+                    writeResult = .failure(error)
+                }
             }
 
-            let nowUptime = monotonicSeconds()
-            armOrRefreshWatchdogOnQueue(atUptime: nowUptime, controllingConnectionID: callerConnectionID)
-            reply(true, clamped.effectiveRPM, nil)
-        } catch {
-            Self.logger.error("setFanTargetRPM failed: \(error.localizedDescription, privacy: .public)")
-            reply(false, 0, error.localizedDescription)
+            transactionQueue.async { [self] in
+                if let callerConnectionID {
+                    if let remaining = state.inFlightWriteOwners[callerConnectionID], remaining > 1 {
+                        state.inFlightWriteOwners[callerConnectionID] = remaining - 1
+                    } else {
+                        state.inFlightWriteOwners.removeValue(forKey: callerConnectionID)
+                    }
+                }
+
+                let stillLive = isConnectionStillLive(callerConnectionID)
+                let epochMatches = abortGateLock.withLock { $0.epoch == opEpoch }
+                let canCommit = !state.isTerminating && !state.isSleeping && stillLive && epochMatches
+
+                switch writeResult {
+                case let .success(clamped):
+                    guard canCommit else {
+                        if !state.isTerminating,
+                           !state.isSleeping,
+                           !stillLive,
+                           epochMatches,
+                           (state.controllingConnectionID == nil || state.controllingConnectionID == callerConnectionID) {
+                            _ = triggerImmediateAutoFallbackOnQueue(
+                                reason: .xpcDisconnected,
+                                forceHardwareWriteEvenIfIdle: true
+                            )
+                        }
+                        reply(false, 0, "写入期间连接断开、触发回退或系统进入休眠/退出，已拒绝提交手动控速")
+                        return
+                    }
+
+                    let nowUptime = monotonicSeconds()
+                    armOrRefreshWatchdogOnQueue(atUptime: nowUptime, controllingConnectionID: callerConnectionID)
+                    reply(true, clamped.effectiveRPM, nil)
+
+                case let .failure(error):
+                    if !state.isTerminating,
+                       !state.isSleeping,
+                       !stillLive,
+                       epochMatches,
+                       (state.controllingConnectionID == nil || state.controllingConnectionID == callerConnectionID) {
+                        _ = triggerImmediateAutoFallbackOnQueue(
+                            reason: .xpcDisconnected,
+                            forceHardwareWriteEvenIfIdle: true
+                        )
+                    }
+                    Self.logger.error("setFanTargetRPM failed: \(error.localizedDescription, privacy: .public)")
+                    reply(false, 0, error.localizedDescription)
+                }
+            }
         }
     }
 
@@ -441,18 +543,19 @@ public final class ThermalHelperService: NSObject, NSXPCListenerDelegate, FormaT
 
         transactionQueue.async { [self] in
             state.activeConnectionIDs.remove(connectionID)
+            let hasInFlightWrite = (state.inFlightWriteOwners[connectionID] ?? 0) > 0
 
-            guard state.isManualOverrideActive else {
+            guard state.isManualOverrideActive || hasInFlightWrite else {
                 return
             }
 
-            // Strictly check that the disconnected connection is the active controlling owner!
+            // Strictly check that the disconnected connection is the active controlling owner (or an unowned in-flight writer)!
             // Disconnecting an old/idle connection A MUST NEVER kill an override owned by newer connection B.
             let shouldFallback: Bool
             if let owner = state.controllingConnectionID {
                 shouldFallback = (owner == connectionID)
             } else {
-                shouldFallback = state.activeConnectionIDs.isEmpty
+                shouldFallback = hasInFlightWrite || state.activeConnectionIDs.isEmpty
             }
 
             Self.logger.warning(
@@ -460,7 +563,10 @@ public final class ThermalHelperService: NSObject, NSXPCListenerDelegate, FormaT
             )
 
             if shouldFallback {
-                _ = triggerImmediateAutoFallbackOnQueue(reason: .xpcDisconnected)
+                _ = triggerImmediateAutoFallbackOnQueue(
+                    reason: .xpcDisconnected,
+                    forceHardwareWriteEvenIfIdle: hasInFlightWrite
+                )
             }
         }
     }
@@ -611,6 +717,8 @@ public final class ThermalHelperService: NSObject, NSXPCListenerDelegate, FormaT
         reason: WatchdogFallbackReason,
         forceHardwareWriteEvenIfIdle: Bool = false
     ) -> Result<Void, Error> {
+        abortGateLock.withLock { $0.epoch &+= 1 }
+
         let wasManual = state.isManualOverrideActive
         let taskToCancel = state.watchdogTask
 

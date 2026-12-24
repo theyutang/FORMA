@@ -142,6 +142,48 @@ private final class OneShotContinuationGate<Value: Sendable>: Sendable {
     }
 }
 
+private final class CancellationGateHolder<Value: Sendable>: Sendable {
+    private struct State: Sendable {
+        var cancelled = false
+        var gate: OneShotContinuationGate<Value>?
+    }
+
+    private let lock = OSAllocatedUnfairLock(initialState: State())
+
+    /// Returns `true` when task cancellation already fired before the gate attached.
+    func attach(_ gate: OneShotContinuationGate<Value>) -> Bool {
+        let cancelledAlready = lock.withLock { state -> Bool in
+            if state.cancelled {
+                return true
+            }
+            state.gate = gate
+            return false
+        }
+        if cancelledAlready {
+            gate.resume(with: .failure(CancellationError()))
+            return true
+        }
+        return false
+    }
+
+    func cancel() {
+        let gateToCancel = lock.withLock { state -> OneShotContinuationGate<Value>? in
+            guard !state.cancelled else { return nil }
+            state.cancelled = true
+            let existing = state.gate
+            state.gate = nil
+            return existing
+        }
+        gateToCancel?.resume(with: .failure(CancellationError()))
+    }
+
+    func clear() {
+        lock.withLock { state in
+            state.gate = nil
+        }
+    }
+}
+
 private struct NonisolatedConnectionHolder: @unchecked Sendable {
     var connection: NSXPCConnection?
 }
@@ -286,16 +328,22 @@ public actor ThermalHelperXPCClient: ThermalHelperControlling {
         do {
             return try await performSingleHandshakeAttempt()
         } catch let firstError {
+            if firstError is CancellationError || Task.isCancelled {
+                throw CancellationError()
+            }
             guard allowSingleUpgradeRetry,
                   daemonAdapter.queryStatus() == .enabled
             else {
                 recordHandshakeFailureForBackoff()
                 throw firstError
             }
-            try? await Task.sleep(for: .milliseconds(320))
+            try await Task.sleep(for: .milliseconds(320))
             do {
                 return try await performSingleHandshakeAttempt()
             } catch {
+                if error is CancellationError || Task.isCancelled {
+                    throw CancellationError()
+                }
                 recordHandshakeFailureForBackoff()
                 throw error
             }
@@ -471,41 +519,54 @@ public actor ThermalHelperXPCClient: ThermalHelperControlling {
         on conn: NSXPCConnection,
         call: @Sendable (any FormaThermalHelperXPCProtocol, OneShotContinuationGate<Value>) -> Void
     ) async throws -> Value {
+        try Task.checkCancellation()
+
         let timeout = callTimeout
-        let result: Result<Value, Error> = await withCheckedContinuation { continuation in
-            let gate = OneShotContinuationGate<Value>(continuation: continuation)
-            let timeoutTask = Task {
-                do {
-                    try await Task.sleep(for: timeout)
+        let cancellationHolder = CancellationGateHolder<Value>()
+        defer { cancellationHolder.clear() }
+
+        let result: Result<Value, Error> = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let gate = OneShotContinuationGate<Value>(continuation: continuation)
+                if cancellationHolder.attach(gate) {
+                    return
+                }
+
+                let timeoutTask = Task {
+                    do {
+                        try await Task.sleep(for: timeout)
+                        gate.resume(
+                            with: .failure(
+                                FormaError.helperConnectionFailed(reason: "特权温控助手 XPC 响应超时")
+                            )
+                        )
+                    } catch {}
+                }
+                gate.attachTimeoutTask(timeoutTask)
+
+                let rawProxy = conn.remoteObjectProxyWithErrorHandler { error in
                     gate.resume(
                         with: .failure(
-                            FormaError.helperConnectionFailed(reason: "特权温控助手 XPC 响应超时")
+                            FormaError.helperConnectionFailed(
+                                reason: "XPC 通信中断：\(error.localizedDescription)"
+                            )
                         )
                     )
-                } catch {}
-            }
-            gate.attachTimeoutTask(timeoutTask)
+                }
 
-            let rawProxy = conn.remoteObjectProxyWithErrorHandler { error in
-                gate.resume(
-                    with: .failure(
-                        FormaError.helperConnectionFailed(
-                            reason: "XPC 通信中断：\(error.localizedDescription)"
+                guard let typedProxy = rawProxy as? any FormaThermalHelperXPCProtocol else {
+                    gate.resume(
+                        with: .failure(
+                            FormaError.helperConnectionFailed(reason: "无法获取 FormaThermalHelperXPCProtocol 代理对象")
                         )
                     )
-                )
-            }
+                    return
+                }
 
-            guard let typedProxy = rawProxy as? any FormaThermalHelperXPCProtocol else {
-                gate.resume(
-                    with: .failure(
-                        FormaError.helperConnectionFailed(reason: "无法获取 FormaThermalHelperXPCProtocol 代理对象")
-                    )
-                )
-                return
+                call(typedProxy, gate)
             }
-
-            call(typedProxy, gate)
+        } onCancel: {
+            cancellationHolder.cancel()
         }
 
         switch result {
