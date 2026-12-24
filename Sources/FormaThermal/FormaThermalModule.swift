@@ -538,9 +538,9 @@ public actor FormaThermalModule: FormaModule, ThermalControlling {
             guard !isSystemSleeping else {
                 throw FormaError.moduleUnavailable(.thermal, reason: "系统处于休眠流程中，禁止开启手动风扇控速")
             }
-            let trimmedPreset = presetIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmedPreset == "preset.silent_balanced" || trimmedPreset == "静音均衡" {
-                FormaLogger.thermal.info("Legacy silent preset (\(trimmedPreset, privacy: .public)) mapped to systemAuto")
+            if ThermalPresetID.isLegacySilentPreset(presetIdentifier) {
+                let canonicalPreset = ThermalPresetID.canonicalID(for: presetIdentifier)
+                FormaLogger.thermal.info("Legacy silent preset (\(canonicalPreset, privacy: .public)) mapped to systemAuto")
                 try await restoreSystemAutoControl()
                 return
             }
@@ -656,11 +656,38 @@ public actor FormaThermalModule: FormaModule, ThermalControlling {
     // MARK: - Active Closed-Loop Curve Control & Watchdog Heartbeat
 
     private func resolvePresetCurve(_ key: String) throws -> FanCurveProfile {
-        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let matched = Self.builtInPresets.first(where: { $0.id == trimmed || $0.name == trimmed }) {
+        let canonicalID = ThermalPresetID.canonicalID(for: key)
+        if let matched = Self.builtInPresets.first(where: { $0.id == canonicalID }) {
             return matched
         }
         throw FormaError.invalidParameter("未知的预设温控方案：\(key)")
+    }
+
+    /// Validates every fan's hardware bounds up front, clamps each fan strictly to its own `[F{i}Mn, F{i}Mx]`,
+    /// and derives `canonicalFixedRPM` from the machine's full validated fan envelope `[min(F{i}Mn), max(F{i}Mx)]`
+    /// so `fixedTargetRPM` is order-independent and stays consistent across initial activation and steady-state ticks.
+    private static func resolveFixedRPMPlan(
+        requestedRPM: Int,
+        fans: [FanReading]
+    ) throws -> (canonicalFixedRPM: Int, entries: [(fan: FanReading, clamped: ClampedFanTarget)]) {
+        var entries: [(fan: FanReading, clamped: ClampedFanTarget)] = []
+        entries.reserveCapacity(fans.count)
+        var envelopeMin = Int.max
+        var envelopeMax = Int.min
+
+        for fan in fans {
+            let clamped = try ThermalSafetyClamper.clamp(
+                requestedRPM: requestedRPM,
+                minimumSafeRPM: fan.minimumSafeRPM,
+                maximumSafeRPM: fan.maximumSafeRPM
+            )
+            entries.append((fan: fan, clamped: clamped))
+            envelopeMin = min(envelopeMin, clamped.minimumSafeRPM)
+            envelopeMax = max(envelopeMax, clamped.maximumSafeRPM)
+        }
+
+        let canonicalFixedRPM = min(max(requestedRPM, envelopeMin), envelopeMax)
+        return (canonicalFixedRPM, entries)
     }
 
     private func resolveCustomCurve(_ key: String) throws -> FanCurveProfile {
@@ -990,23 +1017,18 @@ public actor FormaThermalModule: FormaModule, ThermalControlling {
             emergencyThresholdCelsius: ThermalSafetyClamper.defaultEmergencyMaxCelsius
         )
 
+        let fixedPlan = try Self.resolveFixedRPMPlan(requestedRPM: requestedRPM, fans: raw.fans)
+        let canonicalFixedRPM = fixedPlan.canonicalFixedRPM
         var appliedTargets: [Int: Int] = [:]
         var appliedWriteTimes: [Int: TimeInterval] = [:]
-        var canonicalFixedRPM = requestedRPM
 
         do {
-            for (offset, fan) in raw.fans.enumerated() {
-                let clamped = try ThermalSafetyClamper.clamp(
-                    requestedRPM: requestedRPM,
-                    minimumSafeRPM: fan.minimumSafeRPM,
-                    maximumSafeRPM: fan.maximumSafeRPM
-                )
-                if offset == 0 {
-                    canonicalFixedRPM = clamped.effectiveRPM
-                }
+            for entry in fixedPlan.entries {
+                let fan = entry.fan
+                let clamped = entry.clamped
                 let safeMin = max(fan.minimumSafeRPM, ThermalSafetyClamper.absoluteHardwareFloorRPM)
                 let safeMax = max(fan.maximumSafeRPM, safeMin)
-                // Manual fixed RPM applies immediately to the clamped target (or F0Mx if emergency overheat is active).
+                // Manual fixed RPM applies immediately to each fan's clamped target (or F{i}Mx if emergency overheat is active).
                 let immediateTargetRPM = emergencyTriggered ? safeMax : clamped.effectiveRPM
                 let helperClampedRPM = try await helperClient.setFanTargetRPM(
                     fanIndex: fan.index,
