@@ -335,6 +335,10 @@ private actor MockTapEngine: AppAudioTapControlling {
 private actor MockAudioDisplayController: DisplayControlling {
     let display: DisplayCapability
     var supportsVolume: Bool
+    var supportsMuteCode: Bool
+    var brightness: Double
+    var contrast: Double?
+    var inputSource: UInt16?
     var volume: Double
     var isMuted: Bool
     private(set) var setVolumeCalls: [(displayID: UInt32, value: Double)] = []
@@ -344,6 +348,8 @@ private actor MockAudioDisplayController: DisplayControlling {
     init(
         displayName: String = "External 4K Display",
         supportsVolume: Bool = true,
+        supportsMuteCode: Bool = true,
+        initialBrightness: Double = 0.75,
         initialVolume: Double = 0.45,
         initialMuted: Bool = false
     ) {
@@ -360,6 +366,8 @@ private actor MockAudioDisplayController: DisplayControlling {
             controlMode: .hardwareDDC
         )
         self.supportsVolume = supportsVolume
+        self.supportsMuteCode = supportsMuteCode
+        self.brightness = initialBrightness
         self.volume = initialVolume
         self.isMuted = initialMuted
     }
@@ -398,6 +406,37 @@ private actor MockAudioDisplayController: DisplayControlling {
         }
     }
 
+    func waitForStateUpdatesSubscriber() async {
+        for _ in 0..<200 where continuation == nil {
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+    }
+
+    func setHardwareState(volume: Double, muted: Bool) {
+        self.volume = volume
+        self.isMuted = muted
+    }
+
+    func emitSnapshot(
+        brightness: Double? = nil,
+        contrast: Double? = nil,
+        inputSource: UInt16? = nil,
+        volume: Double? = nil,
+        muted: Bool? = nil,
+        supportsVolume: Bool? = nil,
+        supportsMuteCode: Bool? = nil,
+        source: DisplayUpdateSource = .userSlider
+    ) {
+        if let brightness { self.brightness = brightness }
+        if let contrast { self.contrast = contrast }
+        if let inputSource { self.inputSource = inputSource }
+        if let volume { self.volume = volume }
+        if let muted { self.isMuted = muted }
+        if let supportsVolume { self.supportsVolume = supportsVolume }
+        if let supportsMuteCode { self.supportsMuteCode = supportsMuteCode }
+        continuation?.yield(currentSnapshot(source: source))
+    }
+
     func simulatePhysicalHotkeyVolume(_ nextVolume: Double, muted: Bool = false) {
         self.volume = nextVolume
         self.isMuted = muted
@@ -406,21 +445,28 @@ private actor MockAudioDisplayController: DisplayControlling {
 
     private func currentSnapshot(source: DisplayUpdateSource) -> DisplayControlSnapshot {
         let vcp: [VCPProbeEntry] = [
-            VCPProbeEntry(code: .brightness, isSupported: true, currentRaw: 75, maxRaw: 100),
+            VCPProbeEntry(code: .brightness, isSupported: true, currentRaw: UInt16((brightness * 100).rounded()), maxRaw: 100),
             VCPProbeEntry(
                 code: .speakerVolume,
                 isSupported: supportsVolume,
                 currentRaw: supportsVolume ? UInt16((volume * 100).rounded()) : nil,
                 maxRaw: supportsVolume ? 100 : nil
             ),
-            VCPProbeEntry(code: .audioMute, isSupported: supportsVolume, currentRaw: isMuted ? 1 : 2, maxRaw: 2)
+            VCPProbeEntry(
+                code: .audioMute,
+                isSupported: supportsVolume && supportsMuteCode,
+                currentRaw: (supportsVolume && supportsMuteCode) ? (isMuted ? 1 : 2) : nil,
+                maxRaw: (supportsVolume && supportsMuteCode) ? 2 : nil
+            )
         ]
 
         return DisplayControlSnapshot(
             displayID: display.id,
             controlMode: .hardwareDDC,
-            brightness: 0.75,
+            brightness: brightness,
+            contrast: contrast,
             volume: supportsVolume ? volume : nil,
+            inputSource: inputSource,
             isMuted: isMuted,
             vcpCapabilities: vcp,
             ddcServiceMatched: true,
@@ -642,6 +688,209 @@ struct FormaAudioModuleTests {
         try await module.setDefaultDevice(uid: "hdmi-external-4k", direction: .output)
 
         #expect((await displayMock.setVolumeCalls).count == writesBeforeDisable)
+
+        await module.stop()
+    }
+
+    @Test("A1.1: 20 brightness-only display snapshots trigger zero audio broadcasts while volume and mute changes sync exactly")
+    func brightnessOnlyDisplayUpdatesDoNotBroadcastAudioSnapshots() async throws {
+        let suiteName = "com.forma.tests.aud.ddccache.\(UUID().uuidString)"
+        defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
+        let backend = MockAudioHardwareBackend(devices: MacMiniBaselineFixtures.makeThreeOutputZeroInputDevices(defaultID: 20))
+        let displayMock = MockAudioDisplayController(
+            displayName: "External 4K Display",
+            supportsVolume: true,
+            initialBrightness: 0.50,
+            initialVolume: 0.42,
+            initialMuted: false
+        )
+
+        let module = FormaAudioModule(
+            displayController: displayMock,
+            userDefaults: UserDefaults(suiteName: suiteName)!,
+            codeSignatureID: "test-sig-ddccache",
+            backend: backend,
+            tapEngine: MockTapEngine()
+        )
+
+        try await module.start()
+        await displayMock.waitForStateUpdatesSubscriber()
+
+        let receivedBox = OSAllocatedUnfairLock(initialState: [AudioStateSnapshot]())
+        let gotInitialBox = OSAllocatedUnfairLock(initialState: false)
+        let stream = await module.stateUpdates()
+        let collectorTask = Task {
+            var skippedInitial = false
+            for await snap in stream {
+                if !skippedInitial {
+                    skippedInitial = true
+                    gotInitialBox.withLock { $0 = true }
+                    continue
+                }
+                receivedBox.withLock { $0.append(snap) }
+            }
+        }
+        defer { collectorTask.cancel() }
+
+        for _ in 0..<200 where !gotInitialBox.withLock({ $0 }) {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        #expect(gotInitialBox.withLock({ $0 }) == true)
+
+        // Push 20 brightness-only updates plus contrast & input-source updates with unchanged audio fingerprint
+        for step in 1...20 {
+            await displayMock.emitSnapshot(brightness: Double(step) * 0.05, source: .userSlider)
+        }
+        await displayMock.emitSnapshot(contrast: 0.65, source: .userSlider)
+        await displayMock.emitSnapshot(inputSource: 0x11, source: .userSlider)
+
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(receivedBox.withLock({ $0.count }) == 0)
+
+        // FIFO sentinel: changing volume right after the 20 brightness snapshots proves all prior updates were ignored
+        await displayMock.emitSnapshot(volume: 0.58, muted: false, source: .hotkey)
+        for _ in 0..<200 where receivedBox.withLock({ $0.count }) < 1 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+
+        let afterVolume = receivedBox.withLock { $0 }
+        #expect(afterVolume.count == 1)
+        let syncedVolHDMI = try #require(afterVolume.first?.outputDevices.first(where: { $0.uid == "hdmi-external-4k" }))
+        #expect(abs((syncedVolHDMI.volume ?? 0) - 0.58) < 0.0001)
+        #expect(syncedVolHDMI.isMuted == false)
+        #expect(abs((afterVolume.first?.rememberedVolumesByUID["hdmi-external-4k"] ?? 0) - 0.58) < 0.0001)
+
+        // Changing mute state syncs accurately with exactly one additional broadcast
+        await displayMock.emitSnapshot(volume: 0.58, muted: true, source: .hotkey)
+        for _ in 0..<200 where receivedBox.withLock({ $0.count }) < 2 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+
+        let afterMute = receivedBox.withLock { $0 }
+        #expect(afterMute.count == 2)
+        let syncedMuteHDMI = try #require(afterMute.last?.outputDevices.first(where: { $0.uid == "hdmi-external-4k" }))
+        #expect(syncedMuteHDMI.isMuted == true)
+        #expect(abs((syncedMuteHDMI.volume ?? 0) - 0.58) < 0.0001)
+
+        // Subsequent brightness-only change after audio updates still produces zero broadcasts
+        await displayMock.emitSnapshot(brightness: 0.30, source: .userSlider)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(receivedBox.withLock({ $0.count }) == 2)
+
+        await module.stop()
+    }
+
+    @Test("A1.1: Unmatched fixed-level HDMI display updates do not trigger audio rebuild broadcasts")
+    func fixedLevelHDMIIgnoresDisplaySnapshotUpdates() async throws {
+        let suiteName = "com.forma.tests.aud.fixedhdmi.\(UUID().uuidString)"
+        defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
+        let backend = MockAudioHardwareBackend(devices: MacMiniBaselineFixtures.makeThreeOutputZeroInputDevices(defaultID: 20))
+        let noVolDisplay = MockAudioDisplayController(displayName: "External 4K Display", supportsVolume: false)
+
+        let module = FormaAudioModule(
+            displayController: noVolDisplay,
+            userDefaults: UserDefaults(suiteName: suiteName)!,
+            codeSignatureID: "test-sig-fixedhdmi",
+            backend: backend,
+            tapEngine: MockTapEngine()
+        )
+
+        try await module.start()
+        await noVolDisplay.waitForStateUpdatesSubscriber()
+
+        let receivedBox = OSAllocatedUnfairLock(initialState: [AudioStateSnapshot]())
+        let gotInitialBox = OSAllocatedUnfairLock(initialState: false)
+        let stream = await module.stateUpdates()
+        let collectorTask = Task {
+            var skippedInitial = false
+            for await snap in stream {
+                if !skippedInitial {
+                    skippedInitial = true
+                    gotInitialBox.withLock { $0 = true }
+                    continue
+                }
+                receivedBox.withLock { $0.append(snap) }
+            }
+        }
+        defer { collectorTask.cancel() }
+
+        for _ in 0..<200 where !gotInitialBox.withLock({ $0 }) {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        #expect(gotInitialBox.withLock({ $0 }) == true)
+
+        await noVolDisplay.emitSnapshot(brightness: 0.25, source: .userSlider)
+        await noVolDisplay.emitSnapshot(volume: 0.60, muted: true, source: .hotkey)
+        try await Task.sleep(for: .milliseconds(40))
+        #expect(receivedBox.withLock({ $0.count }) == 0)
+
+        await module.stop()
+    }
+
+    @Test("A1.8: Switching into remembered HDMI restores 0x62 only when unmuted and outside deadzone, and performs zero DDC writes when muted")
+    func hdmiSwitchVolumeMemoryUnmutedDeadzoneAndMutedSkip() async throws {
+        let suiteName = "com.forma.tests.aud.a18.\(UUID().uuidString)"
+        defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
+        let defaults = UserDefaults(suiteName: suiteName)!
+        let seededStore = PerDeviceVolumeStore(userDefaults: defaults)
+        seededStore.setEnabled(true)
+        seededStore.saveVolume(0.70, for: "hdmi-external-4k")
+
+        let backend = MockAudioHardwareBackend(
+            devices: MacMiniBaselineFixtures.makeThreeOutputZeroInputDevices(btVolume: 0.30, builtInVolume: 0.60, defaultID: 10)
+        )
+        let displayMock = MockAudioDisplayController(
+            displayName: "External 4K Display",
+            supportsVolume: true,
+            initialVolume: 0.69,
+            initialMuted: false
+        )
+
+        let module = FormaAudioModule(
+            displayController: displayMock,
+            userDefaults: defaults,
+            codeSignatureID: "test-sig-a18",
+            backend: backend,
+            tapEngine: MockTapEngine()
+        )
+
+        try await module.start()
+
+        // 1. Unmuted + remembered (0.70) + within 0.015 deadzone (current 0.69, delta 0.01) -> ZERO DDC writes
+        try await module.setDefaultDevice(uid: "hdmi-external-4k", direction: .output)
+        #expect((await displayMock.setVolumeCalls).isEmpty == true)
+        #expect((await displayMock.setMutedCalls).isEmpty == true)
+        #expect(backend.setDefaultInputHistory.isEmpty == true)
+        #expect(backend.setMuteHistory.isEmpty == true)
+
+        // 2. Unmuted + remembered (0.70) + outside 0.015 deadzone (current 0.50, delta 0.20) -> restores 0x62 once, ZERO 0x8D writes
+        try await module.setDefaultDevice(uid: "bt-studio-speaker", direction: .output)
+        await displayMock.setHardwareState(volume: 0.50, muted: false)
+
+        try await module.setDefaultDevice(uid: "hdmi-external-4k", direction: .output)
+        let volCallsAfterRestore = await displayMock.setVolumeCalls
+        #expect(volCallsAfterRestore.count == 1)
+        #expect(volCallsAfterRestore.first?.displayID == 101)
+        #expect(abs((volCallsAfterRestore.first?.value ?? 0) - 0.70) < 0.0001)
+        #expect((await displayMock.setMutedCalls).isEmpty == true)
+        #expect(backend.setDefaultInputHistory.isEmpty == true)
+        #expect(backend.setMuteHistory.isEmpty == true)
+        let restoredHDMI = try #require(await module.currentSnapshot().defaultOutputDevice)
+        #expect(abs((restoredHDMI.volume ?? 0) - 0.70) < 0.0001)
+        #expect(restoredHDMI.isMuted == false)
+
+        // 3. Muted + remembered (0.70) + large delta (current 0.30, delta 0.40) -> ZERO DDC writes (no 0x62, no 0x8D)
+        try await module.setDefaultDevice(uid: "bt-studio-speaker", direction: .output)
+        await displayMock.setHardwareState(volume: 0.30, muted: true)
+
+        try await module.setDefaultDevice(uid: "hdmi-external-4k", direction: .output)
+        #expect((await displayMock.setVolumeCalls).count == 1)
+        #expect((await displayMock.setMutedCalls).isEmpty == true)
+        #expect(backend.setDefaultInputHistory.isEmpty == true)
+        #expect(backend.setMuteHistory.isEmpty == true)
+        let mutedHDMI = try #require(await module.currentSnapshot().defaultOutputDevice)
+        #expect(mutedHDMI.isMuted == true)
+        #expect(abs((mutedHDMI.volume ?? 0) - 0.30) < 0.0001)
 
         await module.stop()
     }
