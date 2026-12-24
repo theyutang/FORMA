@@ -69,16 +69,38 @@ private actor CoalescedDDCExecutor {
     }
 }
 
-private final class InterceptorTopologyCache: Sendable {
+public struct CachedDisplayBounds: Sendable, Equatable {
+    public let displayID: UInt32
+    public let isBuiltIn: Bool
+    public let isMain: Bool
+    /// CoreGraphics global display coordinate rect (top-left origin matching `CGEvent.location`).
+    /// Never populate this with `NSScreen.frame` (bottom-left AppKit coordinates).
+    public let bounds: CGRect
+
+    public init(displayID: UInt32, isBuiltIn: Bool, isMain: Bool, bounds: CGRect) {
+        self.displayID = displayID
+        self.isBuiltIn = isBuiltIn
+        self.isMain = isMain
+        self.bounds = bounds
+    }
+}
+
+internal final class InterceptorTopologyCache: Sendable {
     private struct Snapshot: Sendable {
+        var displayBounds: [CachedDisplayBounds] = []
         var externalDisplayIDs: Set<UInt32> = []
         var volumeCandidates: [DisplayAudioCandidate] = []
     }
 
     private let lock = OSAllocatedUnfairLock(initialState: Snapshot())
 
-    func update(externalDisplayIDs: Set<UInt32>, volumeCandidates: [DisplayAudioCandidate]) {
+    func update(
+        displayBounds: [CachedDisplayBounds],
+        externalDisplayIDs: Set<UInt32>,
+        volumeCandidates: [DisplayAudioCandidate]
+    ) {
         lock.withLock { state in
+            state.displayBounds = displayBounds
             state.externalDisplayIDs = externalDisplayIDs
             state.volumeCandidates = volumeCandidates
         }
@@ -90,6 +112,45 @@ private final class InterceptorTopologyCache: Sendable {
 
     func currentVolumeCandidates() -> [DisplayAudioCandidate] {
         lock.withLock { $0.volumeCandidates }
+    }
+
+    func resolveBrightnessTargetDisplayID(at cgLocation: CGPoint) -> UInt32? {
+        lock.withLock { state in
+            Self.resolveBrightnessTargetDisplayID(at: cgLocation, in: state.displayBounds)
+        }
+    }
+
+    static func resolveBrightnessTargetDisplayID(
+        at cgLocation: CGPoint,
+        in displays: [CachedDisplayBounds]
+    ) -> UInt32? {
+        guard !displays.isEmpty else { return nil }
+
+        // 1. Hit-test pre-cached CGDisplayBounds (top-left origin, identical to CGEvent.location).
+        //    If mirrored displays overlap a point and include the built-in display, prefer native pass-through.
+        if cgLocation.x.isFinite && cgLocation.y.isFinite {
+            let matching = displays.filter {
+                !$0.bounds.isNull && !$0.bounds.isEmpty && $0.bounds.contains(cgLocation)
+            }
+            if !matching.isEmpty {
+                if matching.contains(where: \.isBuiltIn) {
+                    return nil
+                }
+                return matching[0].displayID
+            }
+        }
+
+        // 2. Coordinate miss fallback:
+        //    Only when no built-in display exists (e.g. headless/desktop Mac mini) and at least one
+        //    external display is online, fall back to the preferred external display.
+        if displays.contains(where: \.isBuiltIn) {
+            return nil
+        }
+
+        if let mainExternal = displays.first(where: { !$0.isBuiltIn && $0.isMain }) {
+            return mainExternal.displayID
+        }
+        return displays.first(where: { !$0.isBuiltIn })?.displayID
     }
 }
 
@@ -120,6 +181,7 @@ public actor FormaDisplayModule: FormaModule, DisplayControlling {
     private let sleepWakeCenter: NotificationCenter
     private let wakeRecoveryDelay: Duration
     private let enumerateOnlineDisplays: @Sendable () async -> [DisplayCapability]
+    private let readDisplayBounds: @Sendable (UInt32) -> CGRect
     private let isAccessibilityTrusted: @Sendable () -> Bool
     private let isInputMonitoringTrusted: @Sendable () -> Bool
     private let readDefaultAudioOutput: (@Sendable () -> AudioOutputDeviceDescriptor?)?
@@ -151,6 +213,7 @@ public actor FormaDisplayModule: FormaModule, DisplayControlling {
     private var audioOutputObserver: DefaultAudioOutputObserver?
     private var mediaKeyInterceptor: MediaKeyInterceptor?
     private var topologyCache: InterceptorTopologyCache?
+    internal private(set) var lastPresentedOSDTargetForTesting: (displayID: UInt32, displayName: String, contextHint: String?)?
 
     public init(
         eventBus: FormaEventBus = FormaEventBus(),
@@ -161,6 +224,9 @@ public actor FormaDisplayModule: FormaModule, DisplayControlling {
         wakeRecoveryDelay: Duration = .milliseconds(1500),
         enumerateOnlineDisplays: @escaping @Sendable () async -> [DisplayCapability] = {
             await SystemCapabilityProbe.readOnlineDisplays()
+        },
+        readDisplayBounds: @escaping @Sendable (UInt32) -> CGRect = { displayID in
+            CGDisplayBounds(displayID)
         },
         isAccessibilityTrusted: @escaping @Sendable () -> Bool = {
             AXIsProcessTrusted()
@@ -179,6 +245,7 @@ public actor FormaDisplayModule: FormaModule, DisplayControlling {
         self.sleepWakeCenter = sleepWakeCenter
         self.wakeRecoveryDelay = wakeRecoveryDelay
         self.enumerateOnlineDisplays = enumerateOnlineDisplays
+        self.readDisplayBounds = readDisplayBounds
         self.isAccessibilityTrusted = isAccessibilityTrusted
         self.isInputMonitoringTrusted = isInputMonitoringTrusted
         self.readDefaultAudioOutput = readDefaultAudioOutput
@@ -311,6 +378,32 @@ public actor FormaDisplayModule: FormaModule, DisplayControlling {
         )
     }
 
+    internal func resolvedCachedBrightnessTargetDisplayIDForTesting(at cgLocation: CGPoint) async -> UInt32? {
+        topologyCache?.resolveBrightnessTargetDisplayID(at: cgLocation)
+    }
+
+    internal func processKeyboardEventForTesting(
+        keyCode: CGKeyCode,
+        keyDown: Bool,
+        location: CGPoint,
+        onBeforeCallback: @escaping @Sendable () -> Void = {},
+        onAfterCallback: @escaping @Sendable () -> Void = {}
+    ) async -> Bool? {
+        guard let interceptor = mediaKeyInterceptor else { return false }
+        return await MainActor.run {
+            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: keyDown) else {
+                return nil
+            }
+            event.location = location
+            return interceptor.processEventViaCallbackForTesting(
+                type: keyDown ? .keyDown : .keyUp,
+                event: event,
+                onBeforeCallback: onBeforeCallback,
+                onAfterCallback: onAfterCallback
+            )
+        }
+    }
+
     public func setSamplingMode(_ mode: SamplingMode) async {
         let previous = currentSamplingMode
         currentSamplingMode = mode
@@ -385,8 +478,18 @@ public actor FormaDisplayModule: FormaModule, DisplayControlling {
             nextRecords[rawDisplay.id] = probedRecord
         }
 
+        let previousSnapshots = recordsByID.mapValues(\.snapshot)
         recordsByID = nextRecords
         orderedDisplayIDs = nextOrderedIDs
+
+        let snapshotsToBroadcast = nextOrderedIDs.compactMap { id -> DisplayControlSnapshot? in
+            guard let snapshot = nextRecords[id]?.snapshot,
+                  Self.hasSubstantiveSnapshotChange(from: previousSnapshots[id], to: snapshot)
+            else {
+                return nil
+            }
+            return snapshot
+        }
 
         let activeOverlayIDs = Set(
             nextRecords.values.compactMap { rec -> UInt32? in
@@ -402,10 +505,8 @@ public actor FormaDisplayModule: FormaModule, DisplayControlling {
             }
         }
 
-        for id in nextOrderedIDs {
-            if let snapshot = nextRecords[id]?.snapshot {
-                broadcastSnapshot(snapshot)
-            }
+        for snapshot in snapshotsToBroadcast {
+            broadcastSnapshot(snapshot)
         }
 
         if moduleEnabled {
@@ -976,8 +1077,20 @@ public actor FormaDisplayModule: FormaModule, DisplayControlling {
     private func handleMediaKeyCommand(_ command: MediaKeyCommand, preferredDisplayID: UInt32?) async {
         // Step 1: Synchronously compute & commit the optimistic state BEFORE any `await` suspension point!
         // This guarantees rapid back-to-back keypresses never read stale brightness/volume/mute state.
-        guard moduleEnabled,
-              let targetID = resolveTargetExternalDisplayID(preferred: preferredDisplayID),
+        guard moduleEnabled else { return }
+
+        let targetID: UInt32?
+        if let preferredDisplayID {
+            if let preferredRecord = recordsByID[preferredDisplayID], !preferredRecord.capability.isBuiltIn {
+                targetID = preferredDisplayID
+            } else {
+                return
+            }
+        } else {
+            targetID = resolveTargetExternalDisplayID(preferred: nil)
+        }
+
+        guard let targetID,
               let record = recordsByID[targetID]
         else {
             return
@@ -1613,6 +1726,7 @@ public actor FormaDisplayModule: FormaModule, DisplayControlling {
         contextHint: String?,
         displayID: UInt32
     ) async {
+        lastPresentedOSDTargetForTesting = (displayID: displayID, displayName: displayName, contextHint: contextHint)
         let style = hotkeyConfig.osdStyle
         guard let osd = osdController else { return }
         await MainActor.run {
@@ -1629,6 +1743,12 @@ public actor FormaDisplayModule: FormaModule, DisplayControlling {
     private func resolveTargetExternalDisplayID(preferred: UInt32?) -> UInt32? {
         if let preferred, let record = recordsByID[preferred], !record.capability.isBuiltIn {
             return preferred
+        }
+        if let mainExternal = orderedDisplayIDs.first(where: { id in
+            guard let rec = recordsByID[id] else { return false }
+            return !rec.capability.isBuiltIn && rec.capability.isMain
+        }) {
+            return mainExternal
         }
         return orderedDisplayIDs.first { id in
             if let rec = recordsByID[id] {
@@ -1757,14 +1877,27 @@ public actor FormaDisplayModule: FormaModule, DisplayControlling {
                 hasControllableExternalDisplay: {
                     cache.hasExternalDisplay()
                 },
+                resolveBrightnessTargetDisplayID: { cgLocation in
+                    cache.resolveBrightnessTargetDisplayID(at: cgLocation)
+                },
                 resolveVolumeTargetDisplayID: {
-                    // Self-healing lock-protected lookup: fast ~13µs default AudioDeviceID check auto-refreshes cache if HAL listener drifted.
+                    // Pure lock-protected cache read — zero synchronous CoreAudio IPC on the EventTap thread.
                     DefaultAudioOutputMatcher.matchedExternalDisplayID(
-                        defaultOutput: audioObs.resolveLatestOutputDevice(),
+                        defaultOutput: audioObs.latestCachedOutputDevice(),
                         volumeCapableDisplays: cache.currentVolumeCandidates()
                     )
                 },
+                onVolumeKeyBypassed: {
+                    // Async coalesced self-heal on background listenerQueue (zero IPC on EventTap thread).
+                    audioObs.verifyCacheInBackground()
+                },
                 onCommand: { [weak self] cmd, displayID in
+                    switch cmd {
+                    case .volumeUp, .volumeDown, .toggleMute:
+                        audioObs.verifyCacheInBackground()
+                    case .brightnessUp, .brightnessDown:
+                        break
+                    }
                     Task {
                         await self?.handleMediaKeyCommand(cmd, preferredDisplayID: displayID)
                     }
@@ -1810,6 +1943,15 @@ public actor FormaDisplayModule: FormaModule, DisplayControlling {
             return
         }
 
+        let displayBounds = orderedDisplayIDs.compactMap { id -> CachedDisplayBounds? in
+            guard let rec = recordsByID[id] else { return nil }
+            return CachedDisplayBounds(
+                displayID: rec.capability.id,
+                isBuiltIn: rec.capability.isBuiltIn,
+                isMain: rec.capability.isMain,
+                bounds: readDisplayBounds(rec.capability.id)
+            )
+        }
         let externalIDs = Set(
             recordsByID.values
                 .filter { !$0.capability.isBuiltIn }
@@ -1834,7 +1976,11 @@ public actor FormaDisplayModule: FormaModule, DisplayControlling {
         let expectedGeneration = syncHooksGeneration
 
         let currentStatus = await MainActor.run { () -> DisplayHotkeyStatus in
-            cache.update(externalDisplayIDs: externalIDs, volumeCandidates: volumeCandidates)
+            cache.update(
+                displayBounds: displayBounds,
+                externalDisplayIDs: externalIDs,
+                volumeCandidates: volumeCandidates
+            )
 
             if enabled {
                 hotplug.start()
@@ -1871,6 +2017,26 @@ public actor FormaDisplayModule: FormaModule, DisplayControlling {
         for continuation in stateSubscribers.values {
             continuation.yield(snapshot)
         }
+    }
+
+    private static func hasSubstantiveSnapshotChange(
+        from previous: DisplayControlSnapshot?,
+        to next: DisplayControlSnapshot
+    ) -> Bool {
+        guard let previous else { return true }
+        return previous.displayID != next.displayID
+            || previous.controlMode != next.controlMode
+            || previous.brightness != next.brightness
+            || previous.contrast != next.contrast
+            || previous.volume != next.volume
+            || previous.inputSource != next.inputSource
+            || previous.isMuted != next.isMuted
+            || previous.muteStrategyNote != next.muteStrategyNote
+            || previous.isSubZeroDimmingActive != next.isSubZeroDimmingActive
+            || previous.hardwareBrightnessRaw != next.hardwareBrightnessRaw
+            || previous.vcpCapabilities != next.vcpCapabilities
+            || previous.ddcServiceMatched != next.ddcServiceMatched
+            || previous.updateSource != next.updateSource
     }
 
     private func removeStateSubscriber(id: UUID) {

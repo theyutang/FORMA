@@ -51,6 +51,11 @@ private struct AudioListenerState: @unchecked Sendable {
     var serviceRestartedToken: AudioListenerBlockToken?
     var settleWorkToken: SettleWorkToken?
     var reRegisterWorkToken: SettleWorkToken?
+    var verifyWorkToken: SettleWorkToken?
+    var isMonitoring = false
+    var isVerifyInFlight = false
+    var verifyGeneration: UInt64 = 0
+    var lastVerifyRequestAt: ContinuousClock.Instant?
 }
 
 private struct CachedOutputState: Sendable {
@@ -63,6 +68,7 @@ public final class DefaultAudioOutputObserver {
     private let readDevice: @Sendable () -> AudioOutputDeviceDescriptor?
     private let readDeviceID: (@Sendable () -> UInt32?)?
     private let settleDelay: DispatchTimeInterval
+    private let verifyCooldown: Duration
     private let listenerQueue = DispatchQueue(label: "com.forma.display.audio-output-observer")
     private let listenerBox = OSAllocatedUnfairLock(initialState: AudioListenerState())
     private let cachedOutputLock = OSAllocatedUnfairLock(initialState: CachedOutputState())
@@ -103,10 +109,55 @@ public final class DefaultAudioOutputObserver {
         }
     }
 
+    /// Schedules a coalesced, cooldown-gated background check on `listenerQueue` so hot paths
+    /// (such as the `.cgSessionEventTap` callback) never perform synchronous CoreAudio IPC.
+    public nonisolated func verifyCacheInBackground() {
+        let queue = listenerQueue
+        let cooldown = verifyCooldown
+        let box = listenerBox
+        let token = box.withLock { state -> SettleWorkToken? in
+            guard state.isMonitoring, !state.isVerifyInFlight else {
+                return nil
+            }
+            let now = ContinuousClock.now
+            if cooldown > .zero,
+               let last = state.lastVerifyRequestAt,
+               last.duration(to: now) < cooldown {
+                return nil
+            }
+            state.lastVerifyRequestAt = now
+            state.isVerifyInFlight = true
+            state.verifyGeneration &+= 1
+            let generation = state.verifyGeneration
+
+            let item = DispatchWorkItem { [weak self] in
+                defer {
+                    box.withLock { inner in
+                        if inner.verifyGeneration == generation {
+                            inner.isVerifyInFlight = false
+                            inner.verifyWorkToken = nil
+                        }
+                    }
+                }
+                guard let self else { return }
+                let stillActive = box.withLock { $0.isMonitoring && $0.verifyGeneration == generation }
+                guard stillActive else { return }
+                _ = self.resolveLatestOutputDevice()
+            }
+            let wrapped = SettleWorkToken(item)
+            state.verifyWorkToken = wrapped
+            return wrapped
+        }
+        if let token {
+            queue.async(execute: token.item)
+        }
+    }
+
     public init(
         readDevice: (@Sendable () -> AudioOutputDeviceDescriptor?)? = nil,
         readDeviceID: (@Sendable () -> UInt32?)? = nil,
-        settleDelay: DispatchTimeInterval = .milliseconds(250)
+        settleDelay: DispatchTimeInterval = .milliseconds(250),
+        verifyCooldown: Duration = .milliseconds(200)
     ) {
         if let readDevice {
             self.readDevice = readDevice
@@ -116,13 +167,15 @@ public final class DefaultAudioOutputObserver {
             self.readDeviceID = readDeviceID ?? { DefaultAudioOutputMatcher.readLiveDefaultOutputDeviceID() }
         }
         self.settleDelay = settleDelay
+        self.verifyCooldown = verifyCooldown
     }
 
     deinit {
-        Self.unregisterListeners(from: listenerBox, on: listenerQueue)
+        Self.unregisterListeners(from: listenerBox, on: listenerQueue, stopMonitoring: true)
     }
 
     public func start() {
+        listenerBox.withLock { $0.isMonitoring = true }
         refreshCacheNow()
         Self.installListenersIfNeeded(
             observer: self,
@@ -141,7 +194,7 @@ public final class DefaultAudioOutputObserver {
     }
 
     public func stop() {
-        Self.unregisterListeners(from: listenerBox, on: listenerQueue)
+        Self.unregisterListeners(from: listenerBox, on: listenerQueue, stopMonitoring: true)
     }
 
     private func syncMainActorCachedOutput(_ descriptor: AudioOutputDeviceDescriptor?, expectedVersion: UInt64) {
@@ -285,7 +338,7 @@ public final class DefaultAudioOutputObserver {
             var restartAddr = serviceRestartedPropertyAddress
             let token = AudioListenerBlockToken { [weak observer] _, _ in
                 FormaLogger.display.warning("CoreAudio service restarted; re-registering default output observer")
-                unregisterListeners(from: listenerBox, on: listenerQueue)
+                unregisterListeners(from: listenerBox, on: listenerQueue, stopMonitoring: false)
 
                 let work = DispatchWorkItem { [weak observer] in
                     guard let obs = observer else { return }
@@ -379,12 +432,14 @@ public final class DefaultAudioOutputObserver {
 
     private nonisolated static func unregisterListeners(
         from box: OSAllocatedUnfairLock<AudioListenerState>,
-        on queue: DispatchQueue
+        on queue: DispatchQueue,
+        stopMonitoring: Bool
     ) {
         let extracted = box.withLock { state -> (
             AudioListenerBlockToken?,
             AudioListenerBlockToken?,
             AudioListenerBlockToken?,
+            SettleWorkToken?,
             SettleWorkToken?,
             SettleWorkToken?
         ) in
@@ -393,14 +448,20 @@ public final class DefaultAudioOutputObserver {
                 state.devicesChangedToken,
                 state.serviceRestartedToken,
                 state.settleWorkToken,
-                state.reRegisterWorkToken
+                state.reRegisterWorkToken,
+                state.verifyWorkToken
             )
+            let keepMonitoring = stopMonitoring ? false : state.isMonitoring
+            let nextGeneration = state.verifyGeneration &+ 1
             state = AudioListenerState()
+            state.isMonitoring = keepMonitoring
+            state.verifyGeneration = nextGeneration
             return result
         }
 
         extracted.3?.item.cancel()
         extracted.4?.item.cancel()
+        extracted.5?.item.cancel()
 
         if let tok = extracted.0 {
             var addr = defaultOutputPropertyAddress
