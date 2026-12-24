@@ -8,7 +8,183 @@ import FormaSystem
 import FormaThermal
 import FormaUI
 import Foundation
+import os
 import SwiftUI
+
+final class StartupTrackedModule: FormaModule, Sendable {
+    let moduleID: FormaModuleID
+    private let base: any FormaModule
+    private let startupFailureMessage = OSAllocatedUnfairLock<String?>(initialState: nil)
+
+    init(_ base: any FormaModule) {
+        self.base = base
+        self.moduleID = base.moduleID
+    }
+
+    var isEnabled: Bool {
+        get async {
+            await base.isEnabled
+        }
+    }
+
+    var runtimeState: ModuleRuntimeState {
+        get async {
+            if startupFailureMessage.withLock({ $0 != nil }) {
+                return .error
+            }
+            return await base.runtimeState
+        }
+    }
+
+    var descriptor: FormaModuleDescriptor {
+        get async {
+            let baseDescriptor = await base.descriptor
+            guard let failure = startupFailureMessage.withLock({ $0 }) else {
+                return baseDescriptor
+            }
+            return FormaModuleDescriptor(
+                id: baseDescriptor.id,
+                displayName: baseDescriptor.displayName,
+                symbolName: baseDescriptor.symbolName,
+                state: .error,
+                milestoneTag: baseDescriptor.milestoneTag,
+                statusSummary: "启动失败：\(failure)"
+            )
+        }
+    }
+
+    func start() async throws {
+        do {
+            try await base.start()
+            startupFailureMessage.withLock { $0 = nil }
+        } catch {
+            let detail = error.localizedDescription
+            startupFailureMessage.withLock { $0 = detail }
+            throw error
+        }
+    }
+
+    func stop() async {
+        await base.stop()
+        startupFailureMessage.withLock { $0 = nil }
+    }
+
+    func setSamplingMode(_ mode: SamplingMode) async {
+        await base.setSamplingMode(mode)
+    }
+}
+
+enum FormaAppLifecycle {
+    static let terminationTimeoutSeconds: TimeInterval = 1.80
+    private static let terminationPriorityOrder: [FormaModuleID] = [
+        .audio,
+        .thermal,
+        .display,
+        .system,
+        .automation
+    ]
+
+    static func prioritizedForTermination(_ modules: [any FormaModule]) -> [any FormaModule] {
+        modules.enumerated().sorted { lhs, rhs in
+            let lhsRank = terminationPriorityOrder.firstIndex(of: lhs.element.moduleID) ?? Int.max
+            let rhsRank = terminationPriorityOrder.firstIndex(of: rhs.element.moduleID) ?? Int.max
+            if lhsRank != rhsRank {
+                return lhsRank < rhsRank
+            }
+            return lhs.offset < rhs.offset
+        }.map(\.element)
+    }
+
+    static func terminationTaskPriority(for moduleID: FormaModuleID) -> TaskPriority {
+        switch moduleID {
+        case .audio, .thermal:
+            return .high
+        case .display, .system, .automation:
+            return .medium
+        }
+    }
+
+    static func startTwoStage(
+        phase1Modules: [any FormaModule],
+        phase2Modules: [any FormaModule],
+        onComplete: @escaping @MainActor @Sendable () -> Void
+    ) async {
+        // Phase 1: Start independent hardware modules concurrently so none blocks the others.
+        await withTaskGroup(of: Void.self) { group in
+            for module in phase1Modules {
+                group.addTask {
+                    await startModule(module, phaseLabel: "Phase 1")
+                }
+            }
+        }
+
+        // Phase 2: Start automation strictly after Phase 1 completes so baselines see ready hardware state.
+        for module in phase2Modules {
+            await startModule(module, phaseLabel: "Phase 2")
+        }
+
+        await onComplete()
+    }
+
+    private static func startModule(_ module: any FormaModule, phaseLabel: String) async {
+        let moduleID = module.moduleID
+        do {
+            try await module.start()
+        } catch {
+            FormaLogger.app.error(
+                "\(phaseLabel, privacy: .public) module '\(moduleID.rawValue, privacy: .public)' failed to start: \(String(describing: error), privacy: .public)"
+            )
+        }
+    }
+
+    @MainActor
+    static func stopModulesConcurrentlyForTermination(
+        _ modules: [any FormaModule],
+        timeoutSeconds: TimeInterval = terminationTimeoutSeconds
+    ) {
+        guard !modules.isEmpty else { return }
+        let orderedModules = prioritizedForTermination(modules)
+        let remainingByIndex = OSAllocatedUnfairLock<[Int: FormaModuleID]>(
+            initialState: Dictionary(
+                uniqueKeysWithValues: orderedModules.enumerated().map { ($0.offset, $0.element.moduleID) }
+            )
+        )
+        let finishedFlag = OSAllocatedUnfairLock<Bool>(initialState: false)
+
+        Task.detached(priority: .high) {
+            await withTaskGroup(of: Void.self) { group in
+                for (index, module) in orderedModules.enumerated() {
+                    let priority = terminationTaskPriority(for: module.moduleID)
+                    group.addTask(priority: priority) {
+                        await module.stop()
+                        remainingByIndex.withLock {
+                            _ = $0.removeValue(forKey: index)
+                        }
+                    }
+                }
+            }
+            finishedFlag.withLock { $0 = true }
+        }
+
+        // Pump main RunLoop up to 1.80s (exiting immediately once finished) so CATap teardown
+        // and thermal XPC/SMC auto-control restore both converge without stalling on DDC I2C.
+        let deadlineUptime = ProcessInfo.processInfo.systemUptime + max(timeoutSeconds, 0)
+        while !finishedFlag.withLock({ $0 }) && ProcessInfo.processInfo.systemUptime < deadlineUptime {
+            let remaining = deadlineUptime - ProcessInfo.processInfo.systemUptime
+            guard remaining > 0 else { break }
+            RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: min(0.005, remaining)))
+        }
+
+        if !finishedFlag.withLock({ $0 }) {
+            let pendingNames = remainingByIndex.withLock {
+                $0.values.map(\.rawValue).sorted()
+            }
+            FormaLogger.app.warning(
+                "Termination cleanup timed out after \(timeoutSeconds, format: .fixed(precision: 2))s; pending modules: \(pendingNames.joined(separator: ", "), privacy: .public)"
+            )
+        }
+    }
+}
 
 final class FormaAppDelegate: NSObject, NSApplicationDelegate {
     var displayModuleForCLIProbe: FormaDisplayModule?
@@ -56,28 +232,7 @@ final class FormaAppDelegate: NSObject, NSApplicationDelegate {
         // Guarantee 100% synchronous IOPMAssertion release before any async/RunLoop teardown
         systemModuleForCLIProbe?.releaseAllAssertionsImmediately()
         appStateForTermination?.prepareForSystemTermination()
-        let modulesToStop = modulesForTermination
-        guard !modulesToStop.isEmpty else { return }
-
-        var finished = false
-        Task {
-            await withTaskGroup(of: Void.self) { group in
-                for module in modulesToStop {
-                    group.addTask {
-                        await module.stop()
-                    }
-                }
-            }
-            await MainActor.run {
-                finished = true
-            }
-        }
-
-        // Concurrently stop all modules and pump main RunLoop (up to 500ms) so CATap/Aggregate teardown is never starved by DDC I2C
-        let deadline = Date().addingTimeInterval(0.50)
-        while !finished && Date() < deadline {
-            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.005))
-        }
+        FormaAppLifecycle.stopModulesConcurrentlyForTermination(modulesForTermination)
     }
 
     private static func runDisplayCLIProbeAndExit(using displayModule: FormaDisplayModule) async -> Never {
@@ -406,12 +561,18 @@ struct FormaApp: App {
         }
         let capabilityProbe = SystemCapabilityProbe(dataSource: probeDataSource)
 
+        let displayTracked = StartupTrackedModule(displayModule)
+        let thermalTracked = StartupTrackedModule(thermalModule)
+        let audioTracked = StartupTrackedModule(audioModule)
+        let systemTracked = StartupTrackedModule(systemModule)
+        let automationTracked = StartupTrackedModule(automationModule)
+
         let modules: [any FormaModule] = [
-            displayModule,
-            thermalModule,
-            audioModule,
-            systemModule,
-            automationModule
+            displayTracked,
+            thermalTracked,
+            audioTracked,
+            systemTracked,
+            automationTracked
         ]
 
         let state = FormaAppState(
@@ -436,12 +597,10 @@ struct FormaApp: App {
 
         if !isCLIProbe {
             Task {
-                try? await displayModule.start()
-                try? await thermalModule.start()
-                try? await audioModule.start()
-                try? await systemModule.start()
-                try? await automationModule.start()
-                await MainActor.run {
+                await FormaAppLifecycle.startTwoStage(
+                    phase1Modules: [displayTracked, thermalTracked, audioTracked, systemTracked],
+                    phase2Modules: [automationTracked]
+                ) {
                     state.refreshCapabilities()
                 }
             }
