@@ -4,7 +4,7 @@
 
 **原生态、轻量、零模拟的 macOS 统一硬件控制中心**
 
-[![Version](https://img.shields.io/badge/Version-0.2.0-green.svg)](#版本与更新日志)
+[![Version](https://img.shields.io/badge/Version-0.2.1-green.svg)](#版本与更新日志)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](./LICENSE)
 [![Platform: macOS 15+](https://img.shields.io/badge/macOS-15.0%2B%20%7C%2026%2B%20Liquid%20Glass-black.svg)](#技术栈与系统要求)
 [![Swift 6](https://img.shields.io/badge/Swift-6.0%20Strict%20Concurrency-F05138.svg)](#技术栈与系统要求)
@@ -144,6 +144,14 @@ open .build/FORMA.app
 ---
 
 ## 版本与更新日志
+
+### `v0.2.1`（2026-12-25）
+
+- **热键零 IPC 与多屏亮度键路由**：`.cgSessionEventTap` 回调内彻底移除同步 CoreAudio 查询，改为纯内存锁缓存 + 后台队列节流自愈；预缓存左上角原点 `CGDisplayBounds`，亮度键按鼠标所在屏幕精准路由，位于内置屏时自动放行给 macOS 原生，双外接屏不再仅控首台。
+- **HDMI 亮度拖动防音频风暴**：`FormaAudio` 按 `displayID` 缓存音频字段指纹，外接屏刷新去重广播，彻底消除拖动亮度滑块引发的音频子系统重建与闪烁；锁定 HDMI 切换记忆策略（绝不写 `0x8D` 静音寄存器，仅在记忆开启、已有记忆且当前未静音时按 `> 0.015` 死区恢复 `0x62`）。
+- **多风扇安全回退与 XPC 取消加固**：特权 Helper 改为独立写入队列与共享收敛轮询，双风扇部分失败时尽力回退全部风扇并汇总报错、保障看门狗心跳不被慢写入饿死；XPC 客户端支持调用方 `Task` 取消即时返回（含发出前拦截），默认超时放宽至 `8s` 覆盖极端双风扇回滚窗口。
+- **滑块盾牌、探测取消与两阶段启停**：`FormaAppState` 收口全部 16 处异步快照回写统一经过防回弹盾牌，切设备与静音操作补齐代际/取消保护，能力探测与强制重探共享取消槽；排队切温控不再闪现被放弃的中间态，无风扇/未探测完机型不再误报缺失助手权限；应用改为两阶段并发启动（4 硬件模块先并发、自动化基线后启动）与 `1.80s` 优先级退出清理窗口，去除启动路径裸 `try?` 吞错。
+- **温控预设主键解耦**：引入稳定英文主键 `ThermalPresetID` 并统一 `ThermalControlMode.displayName`、场景存储迁移与执行器/曲线编辑器归一化，兼容旧中文名与历史静音预设自动回落系统自动，避免展示层漏出原始内部 ID。
 
 ### `v0.2.0`（2026-12-12）
 
