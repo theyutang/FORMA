@@ -42,6 +42,20 @@ public actor FormaAudioModule: FormaModule, AudioControlling {
         }
     }
 
+    private struct DisplayAudioFingerprint: Sendable, Equatable {
+        let volume: Double?
+        let isMuted: Bool?
+        let supportsHardwareVolume: Bool
+        let supportsHardwareMuteCode: Bool
+
+        init(snapshot: DisplayControlSnapshot) {
+            self.volume = snapshot.volume
+            self.isMuted = snapshot.isMuted
+            self.supportsHardwareVolume = snapshot.supportsHardwareVolume
+            self.supportsHardwareMuteCode = snapshot.supportsHardwareMuteCode
+        }
+    }
+
     public nonisolated let moduleID: FormaModuleID = .audio
 
     private let eventBus: FormaEventBus
@@ -70,6 +84,7 @@ public actor FormaAudioModule: FormaModule, AudioControlling {
     private var previouslyRunningOutputPIDs: Set<Int32> = []
     private var recentOutputHoldUntilByPID: [Int32: ContinuousClock.Instant] = [:]
     private var selfWriteEchoesByKey: [SelfWriteKey: SelfWriteEchoEntry] = [:]
+    private var lastDisplayAudioFingerprintByID: [UInt32: DisplayAudioFingerprint] = [:]
     private var hasConfirmedAudioCaptureInSession = false
     private var currentPermissionState: AudioCapturePermissionState = .standbyNotRequested
     private var stateSubscribers: [UUID: AsyncStream<AudioStateSnapshot>.Continuation] = [:]
@@ -217,6 +232,7 @@ public actor FormaAudioModule: FormaModule, AudioControlling {
         previouslyRunningOutputPIDs.removeAll()
         recentOutputHoldUntilByPID.removeAll()
         selfWriteEchoesByKey.removeAll()
+        lastDisplayAudioFingerprintByID.removeAll()
 
         Self.teardownNonisolatedResources(
             from: observerBox,
@@ -1237,6 +1253,7 @@ public actor FormaAudioModule: FormaModule, AudioControlling {
 
         var outputs: [AudioDeviceInfo] = []
         var inputs: [AudioDeviceInfo] = []
+        var matchedDisplayFingerprints: [UInt32: DisplayAudioFingerprint] = [:]
 
         for dev in rawDevices {
             if dev.hasOutputStreams {
@@ -1261,10 +1278,15 @@ public actor FormaAudioModule: FormaModule, AudioControlling {
                         )
                     )
                 } else if dev.isDigitalDisplayTransport {
-                    let resolution = await HDMIDisplayVolumeBridge.resolve(
+                    let resolved = await HDMIDisplayVolumeBridge.resolveWithSnapshot(
                         audioDeviceName: dev.name,
                         displayController: displayController
                     )
+                    let resolution = resolved.resolution
+                    if case let .hardwareDDC(displayID, _) = resolution.volumeControl,
+                       let dispSnap = resolved.snapshot {
+                        matchedDisplayFingerprints[displayID] = DisplayAudioFingerprint(snapshot: dispSnap)
+                    }
                     outputs.append(
                         AudioDeviceInfo(
                             id: dev.id,
@@ -1324,6 +1346,8 @@ public actor FormaAudioModule: FormaModule, AudioControlling {
                 )
             }
         }
+
+        lastDisplayAudioFingerprintByID = matchedDisplayFingerprints
 
         // Strictly stable device ordering (transport rank -> case-insensitive name -> UID) so clicking to switch
         // default device ONLY moves the checkmark highlight without shuffling rows underneath the user's cursor!
@@ -1455,9 +1479,15 @@ public actor FormaAudioModule: FormaModule, AudioControlling {
             }
             return false
         }
-        guard matchesActiveHDMI || latestSnapshot.outputDevices.contains(where: { $0.transport == .hdmi }) else {
+        guard matchesActiveHDMI else {
             return
         }
+
+        let fingerprint = DisplayAudioFingerprint(snapshot: displaySnap)
+        if lastDisplayAudioFingerprintByID[displaySnap.displayID] == fingerprint {
+            return
+        }
+        lastDisplayAudioFingerprintByID[displaySnap.displayID] = fingerprint
 
         // P2: Sync both `.hotkey` AND Display-page `.userSlider` volume adjustments back into per-device `volumeStore`!
         if (displaySnap.updateSource == .hotkey || displaySnap.updateSource == .userSlider),

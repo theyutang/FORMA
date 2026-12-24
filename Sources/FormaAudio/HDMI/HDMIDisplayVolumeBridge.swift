@@ -58,48 +58,73 @@ public enum HDMIDisplayVolumeBridge {
         audioDeviceName: String,
         displayController: (any DisplayControlling)?
     ) async -> HDMIVolumeResolution {
+        await resolveWithSnapshot(
+            audioDeviceName: audioDeviceName,
+            displayController: displayController
+        ).resolution
+    }
+
+    static func resolveWithSnapshot(
+        audioDeviceName: String,
+        displayController: (any DisplayControlling)?
+    ) async -> (resolution: HDMIVolumeResolution, snapshot: DisplayControlSnapshot?) {
         guard let displayController else {
-            return HDMIVolumeResolution(
-                volumeControl: .unsupportedFixedLevel(reason: "未注入显示器控制服务，HDMI 输出保持固定数字电平"),
-                volume: nil,
-                isMuted: false,
-                canMute: false
+            return (
+                HDMIVolumeResolution(
+                    volumeControl: .unsupportedFixedLevel(reason: "未注入显示器控制服务，HDMI 输出保持固定数字电平"),
+                    volume: nil,
+                    isMuted: false,
+                    canMute: false
+                ),
+                nil
             )
         }
 
         let displays = await displayController.listDisplays()
         guard let matchedDisplay = matchExternalDisplay(audioDeviceName: audioDeviceName, displays: displays) else {
-            return HDMIVolumeResolution(
-                volumeControl: .unsupportedFixedLevel(reason: "未匹配到对应外接显示器，HDMI 输出保持固定数字电平"),
-                volume: nil,
-                isMuted: false,
-                canMute: false
+            return (
+                HDMIVolumeResolution(
+                    volumeControl: .unsupportedFixedLevel(reason: "未匹配到对应外接显示器，HDMI 输出保持固定数字电平"),
+                    volume: nil,
+                    isMuted: false,
+                    canMute: false
+                ),
+                nil
             )
         }
 
         guard let snapshot = try? await displayController.readState(for: matchedDisplay.id) else {
-            return HDMIVolumeResolution(
-                volumeControl: .unsupportedFixedLevel(reason: "\(matchedDisplay.name) 状态暂不可读，保持固定数字电平"),
-                volume: nil,
-                isMuted: false,
-                canMute: false
+            return (
+                HDMIVolumeResolution(
+                    volumeControl: .unsupportedFixedLevel(reason: "\(matchedDisplay.name) 状态暂不可读，保持固定数字电平"),
+                    volume: nil,
+                    isMuted: false,
+                    canMute: false
+                ),
+                nil
             )
         }
 
         if snapshot.supportsHardwareVolume {
-            return HDMIVolumeResolution(
-                volumeControl: .hardwareDDC(displayID: matchedDisplay.id, displayName: matchedDisplay.name),
-                volume: snapshot.volume ?? 0.5,
-                isMuted: snapshot.isMuted ?? false,
-                canMute: true
+            return (
+                HDMIVolumeResolution(
+                    volumeControl: .hardwareDDC(displayID: matchedDisplay.id, displayName: matchedDisplay.name),
+                    volume: snapshot.volume ?? 0.5,
+                    isMuted: snapshot.isMuted ?? false,
+                    canMute: true
+                ),
+                snapshot
             )
         }
 
-        return HDMIVolumeResolution(
-            volumeControl: .unsupportedFixedLevel(reason: "\(matchedDisplay.name) 不支持硬件音量 (DDC 0x62)，当前为固定数字电平"),
-            volume: nil,
-            isMuted: snapshot.isMuted ?? false,
-            canMute: false
+        return (
+            HDMIVolumeResolution(
+                volumeControl: .unsupportedFixedLevel(reason: "\(matchedDisplay.name) 不支持硬件音量 (DDC 0x62)，当前为固定数字电平"),
+                volume: nil,
+                isMuted: snapshot.isMuted ?? false,
+                canMute: false
+            ),
+            snapshot
         )
     }
 }
