@@ -758,8 +758,8 @@ public struct MenuBarPopoverView: View {
     @ViewBuilder
     private func popoverQuickFanControlStrip(snap: ThermalSnapshot, primaryFan: FanReading) -> some View {
         let isAuto = (snap.mode == .systemAuto)
-        let isActiveCool = isPopoverPresetActive("积极散热", id: "preset.active_cooling", in: snap.mode)
-        let isMaxPerf = isPopoverPresetActive("高负载开发", id: "preset.max_performance", in: snap.mode)
+        let isActiveCool = isPopoverPresetActive(ThermalPresetID.activeCooling, in: snap.mode)
+        let isMaxPerf = isPopoverPresetActive(ThermalPresetID.maxPerformance, in: snap.mode)
         let isFixed: Bool = {
             if case .fixedRPM = snap.mode { return true }
             return false
@@ -776,10 +776,10 @@ public struct MenuBarPopoverView: View {
                     appState.applyThermalControlMode(.systemAuto)
                 }
                 popoverQuickFanButton(title: "积极", isSelected: isActiveCool, isNeutralSelection: false, activeColor: activeThermalTint) {
-                    appState.applyThermalControlMode(.preset("积极散热"))
+                    appState.applyThermalControlMode(.preset(ThermalPresetID.activeCooling))
                 }
                 popoverQuickFanButton(title: "高载", isSelected: isMaxPerf, isNeutralSelection: false, activeColor: activeThermalTint) {
-                    appState.applyThermalControlMode(.preset("高负载开发"))
+                    appState.applyThermalControlMode(.preset(ThermalPresetID.maxPerformance))
                 }
                 popoverQuickFanButton(title: "定速", isSelected: isFixed, isNeutralSelection: false, activeColor: activeThermalTint) {
                     appState.applyFixedFanRPM(currentFixedDraft)
@@ -888,9 +888,9 @@ public struct MenuBarPopoverView: View {
         .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
-    private func isPopoverPresetActive(_ name: String, id: String, in mode: ThermalControlMode) -> Bool {
+    private func isPopoverPresetActive(_ presetID: String, in mode: ThermalControlMode) -> Bool {
         if case let .preset(key) = mode {
-            return key == name || key == id
+            return ThermalPresetID.canonicalID(for: key) == presetID
         }
         return false
     }

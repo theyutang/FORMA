@@ -669,7 +669,7 @@ public struct ScenesConsoleDetailView: View {
             Picker("目标温控", selection: $editor.actionThermalModeSelection) {
                 Text("系统自动温控").tag("auto")
                 ForEach(appState.thermalCurveEditor.builtInPresets) { preset in
-                    Text("预设：\(preset.name)").tag("preset:\(preset.name)")
+                    Text("预设：\(preset.name)").tag("preset:\(preset.id)")
                 }
                 ForEach(appState.thermalCurveEditor.customCurves) { custom in
                     Text("自定义：\(custom.name)").tag("custom:\(custom.id)")

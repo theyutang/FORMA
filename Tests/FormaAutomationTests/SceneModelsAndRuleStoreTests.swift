@@ -229,4 +229,83 @@ struct SceneModelsAndRuleStoreTests {
             )
         }
     }
+
+    @Test("A3.3: SceneRuleStore migrates legacy Chinese preset JSON to ThermalPresetID, silent preset to .systemAuto, and keeps Chinese display text")
+    func legacyChinesePresetMigrationAndCanonicalPersistence() throws {
+        let box = IsolatedDefaultsBox()
+
+        let legacyBuiltIn = SmartScene(
+            id: SmartScene.highLoadDevelopmentID,
+            name: "高负载 / 开发模式",
+            symbolName: "bolt.shield.fill",
+            isBuiltIn: true,
+            isEnabled: true,
+            triggers: [.manual],
+            actions: [
+                .setSleepAssertion(.preventIdleSleep),
+                .setThermalMode(.preset("积极散热"))
+            ],
+            cooldownSeconds: 30.0
+        )
+        let legacyMaxPerf = SmartScene(
+            name: "旧高载场景",
+            actions: [.setThermalMode(.preset(" 高负载开发 "))]
+        )
+        let legacySilentChinese = SmartScene(
+            name: "旧静音场景-中文",
+            actions: [.setThermalMode(.preset("静音均衡"))]
+        )
+        let legacySilentID = SmartScene(
+            name: "旧静音场景-英文ID",
+            actions: [.setThermalMode(.preset(ThermalPresetID.legacySilentBalanced))]
+        )
+        let customKeyScene = SmartScene(
+            name: "自定义键场景",
+            actions: [.setThermalMode(.preset(" 自定义方案 "))]
+        )
+
+        let rawData = try JSONEncoder().encode([
+            legacyBuiltIn,
+            legacyMaxPerf,
+            legacySilentChinese,
+            legacySilentID,
+            customKeyScene
+        ])
+        box.defaults.set(rawData, forKey: SceneRuleStore.scenesDefaultsKey)
+
+        let store = SceneRuleStore(userDefaults: box.defaults)
+
+        let migratedBuiltIn = try #require(store.scene(for: SmartScene.highLoadDevelopmentID))
+        #expect(migratedBuiltIn.actions == [
+            .setSleepAssertion(.preventIdleSleep),
+            .setThermalMode(.preset(ThermalPresetID.activeCooling))
+        ])
+        #expect(migratedBuiltIn.actions[1].summaryText.contains("预设：积极散热"))
+        #expect(migratedBuiltIn.actions[1].summaryText.contains("preset.") == false)
+
+        let migratedMaxPerf = try #require(store.scene(for: legacyMaxPerf.id))
+        #expect(migratedMaxPerf.actions == [.setThermalMode(.preset(ThermalPresetID.maxPerformance))])
+        #expect(migratedMaxPerf.actions[0].summaryText.contains("预设：高负载开发"))
+
+        let migratedSilentCN = try #require(store.scene(for: legacySilentChinese.id))
+        #expect(migratedSilentCN.actions == [.setThermalMode(.systemAuto)])
+        #expect(migratedSilentCN.actions[0].summaryText.contains("系统自动温控"))
+
+        let migratedSilentEN = try #require(store.scene(for: legacySilentID.id))
+        #expect(migratedSilentEN.actions == [.setThermalMode(.systemAuto)])
+
+        let keptCustom = try #require(store.scene(for: customKeyScene.id))
+        #expect(keptCustom.actions == [.setThermalMode(.preset("自定义方案"))])
+
+        // Built-in catalog emits canonical ThermalPresetID directly
+        #expect(BuiltInScenesCatalog.highLoadDevelopment.actions.contains(.setThermalMode(.preset(ThermalPresetID.activeCooling))))
+
+        // Saving a legacy preset persists canonical English ID to UserDefaults JSON
+        let newLegacy = SmartScene(name: "保存归一化", actions: [.setThermalMode(.preset("积极散热"))])
+        try store.save(newLegacy)
+        let persistedJSON = try #require(box.defaults.data(forKey: SceneRuleStore.scenesDefaultsKey))
+        let persistedText = String(decoding: persistedJSON, as: UTF8.self)
+        #expect(persistedText.contains(ThermalPresetID.activeCooling))
+        #expect(persistedText.contains("\"积极散热\"") == false)
+    }
 }
