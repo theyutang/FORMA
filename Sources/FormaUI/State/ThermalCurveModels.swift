@@ -50,7 +50,7 @@ public struct ThermalCurveDescriptor: Identifiable, Codable, Sendable, Equatable
     public static var builtInPresetsFallback: [ThermalCurveDescriptor] {
         [
             ThermalCurveDescriptor(
-                id: "preset.active_cooling",
+                id: ThermalPresetID.activeCooling,
                 name: "积极散热",
                 isBuiltInPreset: true,
                 sensorCategory: .cpu,
@@ -64,7 +64,7 @@ public struct ThermalCurveDescriptor: Identifiable, Codable, Sendable, Equatable
                 emergencyThresholdCelsius: 100.0
             ),
             ThermalCurveDescriptor(
-                id: "preset.max_performance",
+                id: ThermalPresetID.maxPerformance,
                 name: "高负载开发",
                 isBuiltInPreset: true,
                 sensorCategory: .cpu,
@@ -120,10 +120,10 @@ public struct ThermalCurveDescriptor: Identifiable, Codable, Sendable, Equatable
     }
 
     public var builtInTagline: String {
-        switch id {
-        case "preset.active_cooling":
+        switch ThermalPresetID.canonicalID(for: id) {
+        case ThermalPresetID.activeCooling:
             return "温和微风循环，日常主力兼顾凉爽与静音"
-        case "preset.max_performance":
+        case ThermalPresetID.maxPerformance:
             return "提前排热压温，适合长时间编译、渲染或 AI 负载"
         default:
             if let first = points.first, let last = points.last {

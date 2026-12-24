@@ -2135,7 +2135,7 @@ public struct MainConsoleView: View {
 
     private func permissionsAndAppearanceDetail(capabilities: HardwareCapabilities) -> some View {
         let missingCount = appState.missingCorePermissionsCount
-        let hasFan = !appState.thermalSnapshot.fans.isEmpty || (capabilities.fanCount ?? 1) > 0
+        let hasFan = (capabilities.fanCount ?? 0) > 0 || !appState.thermalSnapshot.fans.isEmpty
 
         return VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .firstTextBaseline) {

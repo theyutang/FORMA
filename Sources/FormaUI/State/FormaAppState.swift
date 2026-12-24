@@ -7,6 +7,10 @@ import UniformTypeIdentifiers
 
 private struct AppStateLifecycleBox: @unchecked Sendable {
     var activeProbeTask: Task<Void, Never>?
+    var defaultOutputSelectionTask: Task<Void, Never>?
+    var defaultInputSelectionTask: Task<Void, Never>?
+    var displayMuteTasks: [UInt32: Task<Void, Never>] = [:]
+    var audioMuteTasks: [SliderSlotKey: Task<Void, Never>] = [:]
     var samplingModeTask: Task<Void, Never>?
     var eventSubscriptionTask: Task<Void, Never>?
     var displayStreamTask: Task<Void, Never>?
@@ -234,6 +238,11 @@ public final class FormaAppState {
     private let activationRefreshCooldown: TimeInterval
     private var isUserInitiatedThermalAutoSwitch = false
     private var pendingThermalControlMode: ThermalControlMode?
+    private var probeGeneration: UInt64 = 0
+    private var defaultOutputSelectionGeneration: UInt64 = 0
+    private var defaultInputSelectionGeneration: UInt64 = 0
+    private var displayMuteGenerations: [UInt32: UInt64] = [:]
+    private var audioMuteGenerations: [SliderSlotKey: UInt64] = [:]
     private var lastDispatchedModuleModes: [FormaModuleID: SamplingMode] = [:]
     private var lastDispatchedSystemMetricMask: MenuBarSystemMetricMask?
     internal var isSyncingLegacyNetworkPrefs = false
@@ -699,7 +708,8 @@ public final class FormaAppState {
             await syncDisplayStates(for: displays, respectSliderShields: false)
         }
         if let audioController {
-            audioSnapshot = await audioController.currentSnapshot()
+            let freshAudio = await audioController.currentSnapshot()
+            commitIncomingAudioSnapshot(freshAudio, respectSliderShields: false)
         }
         if let thermalController {
             let freshThermal = await thermalController.currentSnapshot()
@@ -726,7 +736,8 @@ public final class FormaAppState {
             return "系统自动温控"
         case let .preset(key):
             let resolved = thermalCurveEditor.builtInPresets
-                .first(where: { $0.id == key || $0.name == key })?.name ?? key
+                .first(where: { $0.id == key || $0.name == key })?.name
+                ?? ThermalPresetID.displayName(for: key)
             return "预设：\(resolved)"
         case let .customCurve(key):
             if let matched = thermalCurveEditor.customCurves.first(where: { $0.id == key || $0.name == key }) {
@@ -768,8 +779,17 @@ public final class FormaAppState {
     }
 
     public func setFixedFanTargetRPMDraft(_ rpm: Int) {
-        let minSafe = max(thermalSnapshot.fans.first?.minimumSafeRPM ?? 1000, ThermalCurveDescriptor.absoluteSafeFloorRPM)
-        let maxSafe = max(thermalSnapshot.fans.first?.maximumSafeRPM ?? 4900, minSafe + 200)
+        let minSafe: Int
+        let maxSafe: Int
+        if thermalSnapshot.fans.isEmpty {
+            minSafe = max(1000, ThermalCurveDescriptor.absoluteSafeFloorRPM)
+            maxSafe = 4900
+        } else {
+            let aggregatedMin = thermalSnapshot.fans.map(\.minimumSafeRPM).max() ?? 1000
+            let aggregatedMax = thermalSnapshot.fans.map(\.maximumSafeRPM).min() ?? 4900
+            minSafe = max(aggregatedMin, ThermalCurveDescriptor.absoluteSafeFloorRPM)
+            maxSafe = max(aggregatedMax, minSafe)
+        }
         let snapped: Int
         if rpm <= minSafe + 25 {
             snapped = minSafe
@@ -865,6 +885,10 @@ public final class FormaAppState {
         if isApplyingThermalMode {
             // Coalesce rapid successive slider drags / mode clicks so the user's latest target is never dropped.
             pendingThermalControlMode = mode
+            if mode == .systemAuto {
+                thermalErrorMessage = nil
+                thermalAutoFallbackNotice = nil
+            }
             return
         }
         if mode != .systemAuto && !canActivateActiveFanControl {
@@ -889,18 +913,28 @@ public final class FormaAppState {
                 }
                 let fresh = await thermalController.currentSnapshot()
                 guard let self else { return }
-                self.applyIncomingThermalSnapshot(fresh, userInitiated: mode == .systemAuto)
-                self.thermalCurveEditor.syncTabToActiveMode(fresh.mode)
-                if case let .fixedRPM(appliedRPM) = fresh.mode {
-                    self.fixedFanTargetRPM = appliedRPM
-                    self.userDefaults.set(appliedRPM, forKey: Self.thermalFixedTargetRPMDefaultsKey)
+                let hasQueuedNext = (self.pendingThermalControlMode != nil)
+                let treatAsUserAuto = (mode == .systemAuto) || (self.pendingThermalControlMode == .systemAuto)
+                self.applyIncomingThermalSnapshot(fresh, userInitiated: treatAsUserAuto)
+                if !hasQueuedNext {
+                    self.thermalCurveEditor.syncTabToActiveMode(fresh.mode)
+                    if case let .fixedRPM(appliedRPM) = fresh.mode {
+                        self.fixedFanTargetRPM = appliedRPM
+                        self.userDefaults.set(appliedRPM, forKey: Self.thermalFixedTargetRPMDefaultsKey)
+                    }
                 }
                 self.modules = await self.loadModuleDescriptors()
-                self.thermalStatusNotice = "温控模式已切换为：\(self.displayTitle(for: fresh.mode))"
+                if self.pendingThermalControlMode == nil {
+                    self.thermalStatusNotice = "温控模式已切换为：\(self.displayTitle(for: fresh.mode))"
+                }
             } catch {
-                self?.thermalErrorMessage = error.localizedDescription
-                if let fresh = await self?.thermalController?.currentSnapshot() {
-                    self?.applyIncomingThermalSnapshot(fresh)
+                guard let self else { return }
+                if self.pendingThermalControlMode == nil {
+                    self.thermalErrorMessage = error.localizedDescription
+                }
+                if let fresh = await self.thermalController?.currentSnapshot() {
+                    let treatAsUserAuto = (mode == .systemAuto) || (self.pendingThermalControlMode == .systemAuto)
+                    self.applyIncomingThermalSnapshot(fresh, userInitiated: treatAsUserAuto)
                 }
             }
             guard let self else { return }
@@ -1306,36 +1340,57 @@ public final class FormaAppState {
     }
 
     public func refreshCapabilities() {
+        probeGeneration &+= 1
+        let expectedGen = probeGeneration
         lifecycleBox.withLock { $0.activeProbeTask?.cancel() }
         isProbing = true
+        isReprobingDisplays = false
 
         let task = Task { [weak self] in
             guard let self else { return }
             if let displayController = self.displayController {
                 await displayController.refreshPermissionsAndHooks()
+                guard self.isProbeCurrent(expectedGen) else { return }
             }
             let result = await self.probe.probe()
-            await self.syncDisplayStates(for: result.displays, respectSliderShields: true)
+            guard self.isProbeCurrent(expectedGen) else { return }
+            await self.syncDisplayStates(
+                for: result.displays,
+                respectSliderShields: true,
+                probeGeneration: expectedGen
+            )
+            guard self.isProbeCurrent(expectedGen) else { return }
             if let audioController = self.audioController {
                 let freshAudio = await audioController.refreshDevices()
-                self.audioSnapshot = self.mergeIncomingAudioSnapshot(freshAudio, respectSliderShields: true)
+                guard self.isProbeCurrent(expectedGen) else { return }
+                self.commitIncomingAudioSnapshot(freshAudio, respectSliderShields: true)
             }
             if let thermalController = self.thermalController,
                let freshThermal = try? await thermalController.readSnapshot() {
+                guard self.isProbeCurrent(expectedGen) else { return }
                 self.applyIncomingThermalSnapshot(freshThermal)
             }
+            guard self.isProbeCurrent(expectedGen) else { return }
             if let systemController = self.systemController {
-                self.systemSnapshot = await systemController.currentStateSnapshot()
+                let freshSystem = await systemController.currentStateSnapshot()
+                guard self.isProbeCurrent(expectedGen) else { return }
+                self.systemSnapshot = freshSystem
             }
             if let sceneController = self.sceneController {
-                self.sceneSnapshot = await sceneController.currentSnapshot()
+                let freshScenes = await sceneController.currentSnapshot()
+                guard self.isProbeCurrent(expectedGen) else { return }
+                self.sceneSnapshot = freshScenes
             }
             if let curveBridge = self.thermalCurveBridge {
-                self.thermalCurveEditor.builtInPresets = await curveBridge.builtInPresets()
-                self.thermalCurveEditor.customCurves = await curveBridge.customCurves()
+                let presets = await curveBridge.builtInPresets()
+                guard self.isProbeCurrent(expectedGen) else { return }
+                let customs = await curveBridge.customCurves()
+                guard self.isProbeCurrent(expectedGen) else { return }
+                self.thermalCurveEditor.builtInPresets = presets
+                self.thermalCurveEditor.customCurves = customs
             }
             let descriptors = await self.loadModuleDescriptors()
-            guard !Task.isCancelled else { return }
+            guard self.isProbeCurrent(expectedGen) else { return }
 
             self.capabilities = result
             self.modules = descriptors
@@ -1356,32 +1411,52 @@ public final class FormaAppState {
             return
         }
 
+        probeGeneration &+= 1
+        let expectedGen = probeGeneration
+        lifecycleBox.withLock { $0.activeProbeTask?.cancel() }
+        isProbing = false
         isReprobingDisplays = true
         displayErrorMessage = nil
         audioErrorMessage = nil
         sliderCoordinator.clearAllShields()
 
-        Task { [weak self] in
+        let task = Task { [weak self] in
             guard let self else { return }
             _ = await displayController.refreshDisplays(forceProbe: true)
+            guard self.isProbeCurrent(expectedGen) else { return }
             await displayController.refreshPermissionsAndHooks()
+            guard self.isProbeCurrent(expectedGen) else { return }
             let result = await self.probe.probe()
-            await self.syncDisplayStates(for: result.displays, respectSliderShields: false)
+            guard self.isProbeCurrent(expectedGen) else { return }
+            await self.syncDisplayStates(
+                for: result.displays,
+                respectSliderShields: false,
+                probeGeneration: expectedGen
+            )
+            guard self.isProbeCurrent(expectedGen) else { return }
             if let audioController = self.audioController {
                 let freshAudio = await audioController.refreshDevices()
-                self.audioSnapshot = freshAudio
+                guard self.isProbeCurrent(expectedGen) else { return }
+                self.commitIncomingAudioSnapshot(freshAudio, respectSliderShields: false)
             }
             if let thermalController = self.thermalController,
                let freshThermal = try? await thermalController.readSnapshot() {
+                guard self.isProbeCurrent(expectedGen) else { return }
                 self.applyIncomingThermalSnapshot(freshThermal)
             }
+            guard self.isProbeCurrent(expectedGen) else { return }
             if let systemController = self.systemController {
-                self.systemSnapshot = await systemController.currentStateSnapshot()
+                let freshSystem = await systemController.currentStateSnapshot()
+                guard self.isProbeCurrent(expectedGen) else { return }
+                self.systemSnapshot = freshSystem
             }
             if let sceneController = self.sceneController {
-                self.sceneSnapshot = await sceneController.currentSnapshot()
+                let freshScenes = await sceneController.currentSnapshot()
+                guard self.isProbeCurrent(expectedGen) else { return }
+                self.sceneSnapshot = freshScenes
             }
             let descriptors = await self.loadModuleDescriptors()
+            guard self.isProbeCurrent(expectedGen) else { return }
 
             self.capabilities = result
             self.modules = descriptors
@@ -1390,6 +1465,7 @@ public final class FormaAppState {
             self.updateSamplingMode()
             self.isReprobingDisplays = false
         }
+        lifecycleBox.withLock { $0.activeProbeTask = task }
     }
 
     // MARK: - Sequential Anti-Bounce Display Slider Controls
@@ -1489,16 +1565,37 @@ public final class FormaAppState {
         displayErrorMessage = nil
         sliderCoordinator.clearCooldownIfReleased(for: SliderSlotKey(displayID: displayID, field: .volume))
 
-        Task { [weak self] in
+        let expectedGen = (displayMuteGenerations[displayID] ?? 0) &+ 1
+        displayMuteGenerations[displayID] = expectedGen
+        lifecycleBox.withLock { $0.displayMuteTasks[displayID]?.cancel() }
+
+        let task = Task { [weak self] in
+            defer {
+                if let self, self.displayMuteGenerations[displayID] == expectedGen {
+                    self.lifecycleBox.withLock {
+                        _ = $0.displayMuteTasks.removeValue(forKey: displayID)
+                    }
+                }
+            }
             do {
                 try await displayController.setMuted(nextMuted, for: displayID)
+                guard let self, !Task.isCancelled, self.displayMuteGenerations[displayID] == expectedGen else {
+                    return
+                }
                 if let fresh = try? await displayController.readState(for: displayID) {
-                    self?.displaySnapshots[displayID] = fresh
+                    guard !Task.isCancelled, self.displayMuteGenerations[displayID] == expectedGen else {
+                        return
+                    }
+                    self.commitIncomingDisplaySnapshot(fresh, respectSliderShields: true)
                 }
             } catch {
-                self?.displayErrorMessage = error.localizedDescription
+                guard let self, !Task.isCancelled, self.displayMuteGenerations[displayID] == expectedGen else {
+                    return
+                }
+                self.displayErrorMessage = error.localizedDescription
             }
         }
+        lifecycleBox.withLock { $0.displayMuteTasks[displayID] = task }
     }
 
     public func selectedInputSourceDraft(for displayID: UInt32) -> UInt16 {
@@ -1524,9 +1621,10 @@ public final class FormaAppState {
             do {
                 try await displayController.setInputSource(code, for: displayID)
                 if let fresh = try? await displayController.readState(for: displayID) {
-                    self?.displaySnapshots[displayID] = fresh
-                    if let input = fresh.inputSource {
-                        self?.pendingInputSources[displayID] = DisplayInputSourcePreset.normalizedCode(input)
+                    guard let self else { return }
+                    let merged = self.commitIncomingDisplaySnapshot(fresh, respectSliderShields: true)
+                    if let input = merged.inputSource {
+                        self.pendingInputSources[displayID] = DisplayInputSourcePreset.normalizedCode(input)
                     }
                 }
             } catch {
@@ -1545,7 +1643,8 @@ public final class FormaAppState {
         guard let audioController else { return }
         Task { [weak self] in
             await audioController.clearCaptureWarningBanner()
-            self?.audioSnapshot = await audioController.currentSnapshot()
+            let fresh = await audioController.currentSnapshot()
+            self?.commitIncomingAudioSnapshot(fresh, respectSliderShields: true)
         }
     }
 
@@ -1665,18 +1764,40 @@ public final class FormaAppState {
             ? audioSnapshot.outputDevices.first(where: { $0.uid == deviceUID })
             : audioSnapshot.inputDevices.first(where: { $0.uid == deviceUID })
         let nextMuted = !(currentDev?.isMuted ?? false)
+        let key = SliderSlotKey.audioDevice(uid: deviceUID, direction: direction)
         audioErrorMessage = nil
-        sliderCoordinator.clearCooldownIfReleased(for: .audioDevice(uid: deviceUID, direction: direction))
+        sliderCoordinator.clearCooldownIfReleased(for: key)
 
-        Task { [weak self] in
+        let expectedGen = (audioMuteGenerations[key] ?? 0) &+ 1
+        audioMuteGenerations[key] = expectedGen
+        lifecycleBox.withLock { $0.audioMuteTasks[key]?.cancel() }
+
+        let task = Task { [weak self] in
+            defer {
+                if let self, self.audioMuteGenerations[key] == expectedGen {
+                    self.lifecycleBox.withLock {
+                        _ = $0.audioMuteTasks.removeValue(forKey: key)
+                    }
+                }
+            }
             do {
                 try await audioController.setDeviceMuted(nextMuted, deviceUID: deviceUID, direction: direction)
+                guard let self, !Task.isCancelled, self.audioMuteGenerations[key] == expectedGen else {
+                    return
+                }
                 let fresh = await audioController.currentSnapshot()
-                self?.audioSnapshot = fresh
+                guard !Task.isCancelled, self.audioMuteGenerations[key] == expectedGen else {
+                    return
+                }
+                self.commitIncomingAudioSnapshot(fresh, respectSliderShields: true)
             } catch {
-                self?.audioErrorMessage = error.localizedDescription
+                guard let self, !Task.isCancelled, self.audioMuteGenerations[key] == expectedGen else {
+                    return
+                }
+                self.audioErrorMessage = error.localizedDescription
             }
         }
+        lifecycleBox.withLock { $0.audioMuteTasks[key] = task }
     }
 
     public func selectDefaultOutputDevice(uid: String) {
@@ -1716,20 +1837,48 @@ public final class FormaAppState {
             )
         }
 
-        Task { [weak self] in
+        defaultOutputSelectionGeneration &+= 1
+        let expectedGen = defaultOutputSelectionGeneration
+        lifecycleBox.withLock { $0.defaultOutputSelectionTask?.cancel() }
+
+        let task = Task { [weak self] in
+            defer {
+                if let self, self.defaultOutputSelectionGeneration == expectedGen {
+                    self.lifecycleBox.withLock { $0.defaultOutputSelectionTask = nil }
+                }
+            }
             do {
                 try await audioController.setDefaultDevice(uid: uid, direction: .output)
-                guard let self else { return }
+                guard let self, !Task.isCancelled, self.defaultOutputSelectionGeneration == expectedGen else {
+                    return
+                }
                 await self.displayController?.refreshPermissionsAndHooks()
+                guard !Task.isCancelled, self.defaultOutputSelectionGeneration == expectedGen else {
+                    return
+                }
                 let fresh = await audioController.currentSnapshot()
-                self.audioSnapshot = fresh
-                self.modules = await self.loadModuleDescriptors()
+                guard !Task.isCancelled, self.defaultOutputSelectionGeneration == expectedGen else {
+                    return
+                }
+                self.commitIncomingAudioSnapshot(fresh, respectSliderShields: true)
+                let descriptors = await self.loadModuleDescriptors()
+                guard !Task.isCancelled, self.defaultOutputSelectionGeneration == expectedGen else {
+                    return
+                }
+                self.modules = descriptors
             } catch {
-                guard let self else { return }
+                guard let self, !Task.isCancelled, self.defaultOutputSelectionGeneration == expectedGen else {
+                    return
+                }
                 self.audioErrorMessage = error.localizedDescription
-                self.audioSnapshot = await audioController.currentSnapshot()
+                let fresh = await audioController.currentSnapshot()
+                guard !Task.isCancelled, self.defaultOutputSelectionGeneration == expectedGen else {
+                    return
+                }
+                self.commitIncomingAudioSnapshot(fresh, respectSliderShields: true)
             }
         }
+        lifecycleBox.withLock { $0.defaultOutputSelectionTask = task }
     }
 
     public func selectDefaultInputDevice(uid: String) {
@@ -1766,17 +1915,39 @@ public final class FormaAppState {
             )
         }
 
-        Task { [weak self] in
+        defaultInputSelectionGeneration &+= 1
+        let expectedGen = defaultInputSelectionGeneration
+        lifecycleBox.withLock { $0.defaultInputSelectionTask?.cancel() }
+
+        let task = Task { [weak self] in
+            defer {
+                if let self, self.defaultInputSelectionGeneration == expectedGen {
+                    self.lifecycleBox.withLock { $0.defaultInputSelectionTask = nil }
+                }
+            }
             do {
                 try await audioController.setDefaultDevice(uid: uid, direction: .input)
+                guard let self, !Task.isCancelled, self.defaultInputSelectionGeneration == expectedGen else {
+                    return
+                }
                 let fresh = await audioController.currentSnapshot()
-                self?.audioSnapshot = fresh
+                guard !Task.isCancelled, self.defaultInputSelectionGeneration == expectedGen else {
+                    return
+                }
+                self.commitIncomingAudioSnapshot(fresh, respectSliderShields: true)
             } catch {
-                guard let self else { return }
+                guard let self, !Task.isCancelled, self.defaultInputSelectionGeneration == expectedGen else {
+                    return
+                }
                 self.audioErrorMessage = error.localizedDescription
-                self.audioSnapshot = await audioController.currentSnapshot()
+                let fresh = await audioController.currentSnapshot()
+                guard !Task.isCancelled, self.defaultInputSelectionGeneration == expectedGen else {
+                    return
+                }
+                self.commitIncomingAudioSnapshot(fresh, respectSliderShields: true)
             }
         }
+        lifecycleBox.withLock { $0.defaultInputSelectionTask = task }
     }
 
     public func setAppChannelSliderEditing(_ isEditing: Bool, pid: Int32) {
@@ -1824,19 +1995,45 @@ public final class FormaAppState {
         guard let audioController else { return }
         let currentMuted = audioSnapshot.appChannels.first(where: { $0.pid == pid })?.isMuted ?? false
         let nextMuted = !currentMuted
+        let key = SliderSlotKey.appChannel(pid: pid)
         audioErrorMessage = nil
-        sliderCoordinator.clearCooldownIfReleased(for: .appChannel(pid: pid))
+        sliderCoordinator.clearCooldownIfReleased(for: key)
 
-        Task { [weak self] in
+        let expectedGen = (audioMuteGenerations[key] ?? 0) &+ 1
+        audioMuteGenerations[key] = expectedGen
+        lifecycleBox.withLock { $0.audioMuteTasks[key]?.cancel() }
+
+        let task = Task { [weak self] in
+            defer {
+                if let self, self.audioMuteGenerations[key] == expectedGen {
+                    self.lifecycleBox.withLock {
+                        _ = $0.audioMuteTasks.removeValue(forKey: key)
+                    }
+                }
+            }
             do {
                 try await audioController.setAppAudioMuted(nextMuted, pid: pid)
-                guard let self else { return }
-                self.audioSnapshot = await audioController.currentSnapshot()
-                self.modules = await self.loadModuleDescriptors()
+                guard let self, !Task.isCancelled, self.audioMuteGenerations[key] == expectedGen else {
+                    return
+                }
+                let fresh = await audioController.currentSnapshot()
+                guard !Task.isCancelled, self.audioMuteGenerations[key] == expectedGen else {
+                    return
+                }
+                self.commitIncomingAudioSnapshot(fresh, respectSliderShields: true)
+                let descriptors = await self.loadModuleDescriptors()
+                guard !Task.isCancelled, self.audioMuteGenerations[key] == expectedGen else {
+                    return
+                }
+                self.modules = descriptors
             } catch {
-                self?.audioErrorMessage = error.localizedDescription
+                guard let self, !Task.isCancelled, self.audioMuteGenerations[key] == expectedGen else {
+                    return
+                }
+                self.audioErrorMessage = error.localizedDescription
             }
         }
+        lifecycleBox.withLock { $0.audioMuteTasks[key] = task }
     }
 
     public func resetSingleAppChannel(pid: Int32) {
@@ -1850,7 +2047,8 @@ public final class FormaAppState {
                 try await audioController.setAppAudioMuted(false, pid: pid)
                 try await audioController.setAppAudioGain(1.0, pid: pid)
                 guard let self else { return }
-                self.audioSnapshot = await audioController.currentSnapshot()
+                let fresh = await audioController.currentSnapshot()
+                self.commitIncomingAudioSnapshot(fresh, respectSliderShields: true)
                 self.modules = await self.loadModuleDescriptors()
             } catch {
                 self?.audioErrorMessage = error.localizedDescription
@@ -1868,7 +2066,8 @@ public final class FormaAppState {
         Task { [weak self] in
             await audioController.resetAllAppAudioChannels()
             guard let self else { return }
-            self.audioSnapshot = await audioController.currentSnapshot()
+            let fresh = await audioController.currentSnapshot()
+            self.commitIncomingAudioSnapshot(fresh, respectSliderShields: true)
             self.modules = await self.loadModuleDescriptors()
         }
     }
@@ -1877,7 +2076,8 @@ public final class FormaAppState {
         guard let audioController else { return }
         Task { [weak self] in
             await audioController.setVolumeMemoryEnabled(enabled)
-            self?.audioSnapshot = await audioController.currentSnapshot()
+            let fresh = await audioController.currentSnapshot()
+            self?.commitIncomingAudioSnapshot(fresh, respectSliderShields: true)
         }
     }
 
@@ -1885,7 +2085,8 @@ public final class FormaAppState {
         guard let audioController else { return }
         Task { [weak self] in
             await audioController.removeRememberedVolume(for: deviceUID)
-            self?.audioSnapshot = await audioController.currentSnapshot()
+            let fresh = await audioController.currentSnapshot()
+            self?.commitIncomingAudioSnapshot(fresh, respectSliderShields: true)
         }
     }
 
@@ -1893,7 +2094,8 @@ public final class FormaAppState {
         guard let audioController else { return }
         Task { [weak self] in
             await audioController.clearAllRememberedVolumes()
-            self?.audioSnapshot = await audioController.currentSnapshot()
+            let fresh = await audioController.currentSnapshot()
+            self?.commitIncomingAudioSnapshot(fresh, respectSliderShields: true)
         }
     }
 
@@ -1909,7 +2111,8 @@ public final class FormaAppState {
                 self?.audioErrorMessage = error.localizedDescription
             }
             guard let self else { return }
-            self.audioSnapshot = await audioController.currentSnapshot()
+            let fresh = await audioController.currentSnapshot()
+            self.commitIncomingAudioSnapshot(fresh, respectSliderShields: true)
             self.isVerifyingAudioCapture = false
         }
     }
@@ -2090,7 +2293,7 @@ public final class FormaAppState {
     }
 
     public var isThermalHelperPermissionReady: Bool {
-        let hasFan = !thermalSnapshot.fans.isEmpty || (capabilities?.fanCount ?? 1) > 0
+        let hasFan = (capabilities?.fanCount ?? 0) > 0 || !thermalSnapshot.fans.isEmpty
         guard hasFan else { return true }
         return thermalSnapshot.helperStatus == .connected || thermalSnapshot.helperStatus == .registeredDisconnected
     }
@@ -2139,7 +2342,7 @@ public final class FormaAppState {
             guard let self else { return }
             _ = try? await audioController.verifyAudioCaptureAccess()
             let fresh = await audioController.currentSnapshot()
-            self.audioSnapshot = self.mergeIncomingAudioSnapshot(fresh, respectSliderShields: true)
+            self.commitIncomingAudioSnapshot(fresh, respectSliderShields: true)
             if self.isAudioCapturePermissionReady {
                 self.unifiedPermissionNotice = "「系统音频捕获」已授权就绪，单应用独立音量调节可直接使用。"
             } else {
@@ -2192,6 +2395,14 @@ public final class FormaAppState {
         }
 
         extracted.activeProbeTask?.cancel()
+        extracted.defaultOutputSelectionTask?.cancel()
+        extracted.defaultInputSelectionTask?.cancel()
+        for task in extracted.displayMuteTasks.values {
+            task.cancel()
+        }
+        for task in extracted.audioMuteTasks.values {
+            task.cancel()
+        }
         extracted.samplingModeTask?.cancel()
         extracted.eventSubscriptionTask?.cancel()
         extracted.displayStreamTask?.cancel()
@@ -2240,14 +2451,54 @@ public final class FormaAppState {
                 modules = await loadModuleDescriptors()
             } catch {
                 audioErrorMessage = error.localizedDescription
-                audioSnapshot = await audioController.currentSnapshot()
+                let fresh = await audioController.currentSnapshot()
+                commitIncomingAudioSnapshot(fresh, respectSliderShields: true)
             }
         }
     }
 
+    private func isProbeCurrent(_ expectedGeneration: UInt64) -> Bool {
+        !Task.isCancelled && expectedGeneration == probeGeneration
+    }
+
+    @discardableResult
+    private func commitIncomingDisplaySnapshot(
+        _ incoming: DisplayControlSnapshot,
+        respectSliderShields: Bool = true,
+        allowExternalCooldownClear: Bool = false
+    ) -> DisplayControlSnapshot {
+        let merged = mergeIncomingSnapshot(
+            incoming,
+            respectSliderShields: respectSliderShields,
+            allowExternalCooldownClear: allowExternalCooldownClear
+        )
+        displaySnapshots[incoming.displayID] = merged
+        return merged
+    }
+
+    @discardableResult
+    private func commitIncomingAudioSnapshot(
+        _ incoming: AudioStateSnapshot,
+        respectSliderShields: Bool = true,
+        allowExternalCooldownClear: Bool = false,
+        deduplicateVisibleContent: Bool = false
+    ) -> Bool {
+        let merged = mergeIncomingAudioSnapshot(
+            incoming,
+            respectSliderShields: respectSliderShields,
+            allowExternalCooldownClear: allowExternalCooldownClear
+        )
+        if deduplicateVisibleContent && Self.hasSameVisibleAudioContent(audioSnapshot, merged) {
+            return false
+        }
+        audioSnapshot = merged
+        return true
+    }
+
     private func mergeIncomingSnapshot(
         _ incoming: DisplayControlSnapshot,
-        respectSliderShields: Bool
+        respectSliderShields: Bool,
+        allowExternalCooldownClear: Bool = true
     ) -> DisplayControlSnapshot {
         guard respectSliderShields else {
             return incoming
@@ -2259,13 +2510,14 @@ public final class FormaAppState {
         let conKey = SliderSlotKey(displayID: id, field: .contrast)
         let volKey = SliderSlotKey(displayID: id, field: .volume)
 
-        if incoming.updateSource == .hotkey || incoming.updateSource == .hardwareProbe {
+        let isExternalPush = allowExternalCooldownClear
+            && (incoming.updateSource == .hotkey || incoming.updateSource == .hardwareProbe)
+
+        if isExternalPush {
             sliderCoordinator.clearCooldownIfReleased(for: briKey)
             sliderCoordinator.clearCooldownIfReleased(for: conKey)
             sliderCoordinator.clearCooldownIfReleased(for: volKey)
         }
-
-        let isExternalPush = (incoming.updateSource == .hotkey || incoming.updateSource == .hardwareProbe)
 
         let shieldedBri: Double?
         let shieldedCon: Double?
@@ -2323,13 +2575,15 @@ public final class FormaAppState {
 
     private func mergeIncomingAudioSnapshot(
         _ incoming: AudioStateSnapshot,
-        respectSliderShields: Bool
+        respectSliderShields: Bool,
+        allowExternalCooldownClear: Bool = true
     ) -> AudioStateSnapshot {
         guard respectSliderShields else {
             return incoming
         }
 
-        let isExternalPush = (incoming.updateSource == .hardwareEvent || incoming.updateSource == .deviceSwitch)
+        let isExternalPush = allowExternalCooldownClear
+            && (incoming.updateSource == .hardwareEvent || incoming.updateSource == .deviceSwitch)
 
         let mergedOutputs = incoming.outputDevices.map { dev -> AudioDeviceInfo in
             let key = SliderSlotKey.audioDevice(uid: dev.uid, direction: .output)
@@ -2528,8 +2782,11 @@ public final class FormaAppState {
                 for await snapshot in updates {
                     guard !Task.isCancelled else { break }
                     guard let self else { break }
-                    let merged = self.mergeIncomingSnapshot(snapshot, respectSliderShields: true)
-                    self.displaySnapshots[snapshot.displayID] = merged
+                    let merged = self.commitIncomingDisplaySnapshot(
+                        snapshot,
+                        respectSliderShields: true,
+                        allowExternalCooldownClear: true
+                    )
                     if let input = merged.inputSource,
                        snapshot.updateSource == .hardwareProbe || self.pendingInputSources[snapshot.displayID] == nil {
                         self.pendingInputSources[snapshot.displayID] = DisplayInputSourcePreset.normalizedCode(input)
@@ -2557,16 +2814,18 @@ public final class FormaAppState {
         if let audioController {
             let audTask = Task { [weak self] in
                 let initial = await audioController.currentSnapshot()
-                self?.audioSnapshot = initial
+                self?.commitIncomingAudioSnapshot(initial, respectSliderShields: true)
 
                 let updates = await audioController.stateUpdates()
                 for await nextAudio in updates {
                     guard !Task.isCancelled else { break }
                     guard let self else { break }
-                    let merged = self.mergeIncomingAudioSnapshot(nextAudio, respectSliderShields: true)
-                    if !Self.hasSameVisibleAudioContent(self.audioSnapshot, merged) {
-                        self.audioSnapshot = merged
-                    }
+                    self.commitIncomingAudioSnapshot(
+                        nextAudio,
+                        respectSliderShields: true,
+                        allowExternalCooldownClear: true,
+                        deduplicateVisibleContent: true
+                    )
                 }
             }
             lifecycleBox.withLock { state in
@@ -2651,20 +2910,41 @@ public final class FormaAppState {
         }
     }
 
-    private func syncDisplayStates(for displays: [DisplayCapability], respectSliderShields: Bool) async {
+    private func syncDisplayStates(
+        for displays: [DisplayCapability],
+        respectSliderShields: Bool,
+        probeGeneration expectedGeneration: UInt64? = nil
+    ) async {
         guard let displayController else { return }
-        hotkeyConfiguration = await displayController.hotkeyConfiguration()
-        hotkeyStatus = await displayController.hotkeyStatus()
+        let config = await displayController.hotkeyConfiguration()
+        if let expectedGeneration, !isProbeCurrent(expectedGeneration) { return }
+        let status = await displayController.hotkeyStatus()
+        if let expectedGeneration, !isProbeCurrent(expectedGeneration) { return }
 
         var nextMap: [UInt32: DisplayControlSnapshot] = [:]
+        var nextPendingInputs: [UInt32: UInt16] = [:]
         for display in displays {
             if let snap = try? await displayController.readState(for: display.id) {
-                nextMap[display.id] = mergeIncomingSnapshot(snap, respectSliderShields: respectSliderShields)
+                if let expectedGeneration, !isProbeCurrent(expectedGeneration) { return }
+                nextMap[display.id] = mergeIncomingSnapshot(
+                    snap,
+                    respectSliderShields: respectSliderShields,
+                    allowExternalCooldownClear: false
+                )
                 if let input = snap.inputSource,
                    !respectSliderShields || pendingInputSources[display.id] == nil {
-                    pendingInputSources[display.id] = DisplayInputSourcePreset.normalizedCode(input)
+                    nextPendingInputs[display.id] = DisplayInputSourcePreset.normalizedCode(input)
                 }
+            } else if let expectedGeneration, !isProbeCurrent(expectedGeneration) {
+                return
             }
+        }
+        if let expectedGeneration, !isProbeCurrent(expectedGeneration) { return }
+
+        hotkeyConfiguration = config
+        hotkeyStatus = status
+        for (displayID, inputCode) in nextPendingInputs {
+            pendingInputSources[displayID] = inputCode
         }
         displaySnapshots = nextMap
     }

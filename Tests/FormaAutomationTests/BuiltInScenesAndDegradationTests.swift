@@ -32,7 +32,7 @@ struct BuiltInScenesAndDegradationTests {
         await thermal.setHelperConnected(true)
         let reportWithHelper = try await module.executeScene(id: SmartScene.highLoadDevelopmentID)
         #expect(reportWithHelper.isFullySucceeded == true)
-        #expect(await thermal.currentSnapshot().mode == .preset("积极散热"))
+        #expect(await thermal.currentSnapshot().mode == .preset(ThermalPresetID.activeCooling))
     }
 
     @Test("Flagship #2 (Late-Night Quiet): enforces pure hardware 20% brightness (never sub-zero) and caps volume at 30% only when above")

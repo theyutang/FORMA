@@ -229,7 +229,10 @@ public final class SceneRuleStore: Sendable {
                 guard let cleaned = cleanOptionalFilter(name) else {
                     throw FormaError.invalidParameter("温控预设名称不能为空")
                 }
-                return .setThermalMode(.preset(cleaned))
+                if ThermalPresetID.isLegacySilentPreset(cleaned) {
+                    return .setThermalMode(.systemAuto)
+                }
+                return .setThermalMode(.preset(ThermalPresetID.canonicalID(for: cleaned)))
             case let .customCurve(name):
                 guard let cleaned = cleanOptionalFilter(name) else {
                     throw FormaError.invalidParameter("自定义温控曲线名称不能为空")

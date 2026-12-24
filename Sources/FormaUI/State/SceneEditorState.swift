@@ -134,7 +134,7 @@ public final class SceneEditorState {
     public var actionAudioTransportFilter: AudioTransportKind? = nil
     public var actionVolumeRatio: Double = 0.35
     public var actionSleepMode: SleepAssertionMode = .preventIdleSleep
-    public var actionThermalModeSelection: String = "preset:积极散热"
+    public var actionThermalModeSelection: String = "preset:\(ThermalPresetID.activeCooling)"
 
     public var pendingDeleteSceneID: UUID?
     public var validationError: String?
@@ -167,7 +167,8 @@ public final class SceneEditorState {
         isEnabledDraft = scene.isEnabled
         cooldownSecondsDraft = min(max(scene.cooldownSeconds, 0.0), 300.0)
         triggersDraft = scene.triggers.isEmpty ? [.manual] : scene.triggers
-        actionsDraft = scene.actions
+        actionsDraft = scene.actions.map(Self.normalizeThermalActionPresetID)
+        actionThermalModeSelection = Self.normalizeThermalModeSelection(actionThermalModeSelection)
         validationError = nil
         pendingDeleteSceneID = nil
         isPresented = true
@@ -389,17 +390,40 @@ public final class SceneEditorState {
     }
 
     private func resolveSelectedThermalMode() -> ThermalControlMode {
-        if actionThermalModeSelection == "auto" {
+        let normalizedSelection = Self.normalizeThermalModeSelection(actionThermalModeSelection)
+        if normalizedSelection == "auto" {
             return .systemAuto
         }
-        if actionThermalModeSelection.hasPrefix("preset:") {
-            let key = String(actionThermalModeSelection.dropFirst("preset:".count))
+        if normalizedSelection.hasPrefix("preset:") {
+            let key = String(normalizedSelection.dropFirst("preset:".count))
             return .preset(key)
         }
-        if actionThermalModeSelection.hasPrefix("custom:") {
-            let key = String(actionThermalModeSelection.dropFirst("custom:".count))
+        if normalizedSelection.hasPrefix("custom:") {
+            let key = String(normalizedSelection.dropFirst("custom:".count))
             return .customCurve(key)
         }
-        return .preset("积极散热")
+        return .preset(ThermalPresetID.activeCooling)
+    }
+
+    private static func normalizeThermalModeSelection(_ rawSelection: String) -> String {
+        guard rawSelection.hasPrefix("preset:") else {
+            return rawSelection
+        }
+        let rawKey = String(rawSelection.dropFirst("preset:".count))
+        if ThermalPresetID.isLegacySilentPreset(rawKey) {
+            return "auto"
+        }
+        let canonical = ThermalPresetID.canonicalID(for: rawKey)
+        return canonical.isEmpty ? "preset:\(ThermalPresetID.activeCooling)" : "preset:\(canonical)"
+    }
+
+    private static func normalizeThermalActionPresetID(_ action: SceneAction) -> SceneAction {
+        guard case let .setThermalMode(.preset(rawKey)) = action else {
+            return action
+        }
+        if ThermalPresetID.isLegacySilentPreset(rawKey) {
+            return .setThermalMode(.systemAuto)
+        }
+        return .setThermalMode(.preset(ThermalPresetID.canonicalID(for: rawKey)))
     }
 }

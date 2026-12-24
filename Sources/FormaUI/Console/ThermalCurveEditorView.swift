@@ -517,7 +517,7 @@ public struct ThermalControlAndCurveSectionView: View {
                         Button {
                             editor.loadDescriptor(preset)
                             if canControl {
-                                appState.applyThermalControlMode(.preset(preset.name))
+                                appState.applyThermalControlMode(.preset(preset.id))
                             }
                         } label: {
                             VStack(alignment: .leading, spacing: 5) {
@@ -1351,10 +1351,10 @@ public struct ThermalControlAndCurveSectionView: View {
     }
 
     private func presetSymbol(for presetID: String) -> String {
-        switch presetID {
-        case "preset.active_cooling":
+        switch ThermalPresetID.canonicalID(for: presetID) {
+        case ThermalPresetID.activeCooling:
             return "wind"
-        case "preset.max_performance":
+        case ThermalPresetID.maxPerformance:
             return "flame.fill"
         default:
             return "chart.line.uptrend.xyaxis"

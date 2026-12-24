@@ -13,7 +13,7 @@ public enum BuiltInScenesCatalog {
             triggers: [.manual],
             actions: [
                 .setSleepAssertion(.preventIdleSleep),
-                .setThermalMode(.preset("积极散热"))
+                .setThermalMode(.preset(ThermalPresetID.activeCooling))
             ],
             cooldownSeconds: 30.0
         )
